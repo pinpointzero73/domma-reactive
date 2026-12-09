@@ -483,7 +483,7 @@ The controller:
 | `update(id, data)` | re-run one binding |
 | `updateAll(data)` | re-run all of them |
 | `context()` | the binding context in force |
-| `destroy()` | tear everything down |
+| `destroy()` | detach every listener and dispose every effect; the rendered nodes stay where they are |
 
 ### Twelve binding kinds
 
@@ -712,7 +712,7 @@ warns.
 
 ### Custom bindings
 
-`registerBinding()` adds a kind. It is not a side door: **all ten built-ins are registered through this exact
+`registerBinding()` adds a kind. It is not a side door: **all twelve built-ins are registered through this exact
 function**, so anything a built-in does, a custom binding can do.
 
 ```javascript

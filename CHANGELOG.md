@@ -8,6 +8,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Entries before 0.4.2 were reconstructed from the tag history and are summaries rather than
 contemporaneous notes.
 
+## [Unreleased]
+
+### Fixed
+
+- Add `warnUnkeyed` to the `CompileOptions` type; it already worked at runtime and the README recommends it.
+- README: the custom-bindings section counts twelve built-ins, not ten, and the compile controller's `destroy()` is described accurately (listeners and effects go; the nodes stay).
+
 ## [1.3.2] - 2026-11-06
 
 ### Changed
