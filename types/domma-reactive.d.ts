@@ -492,6 +492,12 @@ export interface CompileOptions {
      * default; a standalone consumer almost certainly wants it on.
      */
     reactive?: boolean;
+    /**
+     * Warn when a `{{#each}}` block has no `key=`. On by
+     * default; `false` silences the warning (bindings dropped inside the block
+     * are still reported).
+     */
+    warnUnkeyed?: boolean;
 }
 
 /** What `compile()` returns. Call `destroy()` when the markup is done with. */

@@ -207,6 +207,7 @@ expectType<unknown>(TemplateCompiler.resolvePath({a: {b: 1}}, 'a.b'));
 
 declare const host: Element;
 const controller: BindingController = compile('<p>{{name}}</p>', {name}, host, null, {reactive: true});
+compile('<ul>{{#each rows}}<li>{{.}}</li>{{/each}}</ul>', {rows: []}, host, null, {warnUnkeyed: false});
 controller.update(controller.bindings[0]!.id);
 controller.refresh((b) => b.kind === 'text');
 controller.destroy();
