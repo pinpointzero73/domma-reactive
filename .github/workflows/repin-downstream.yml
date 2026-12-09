@@ -116,11 +116,20 @@ jobs:
           # edit - so an upgrade can no longer ship unrecorded. See the script.
           node ../source/scripts/note-repin.mjs "$PACKAGE" "$VERSION" "https://github.com/pinpointzero73/domma-reactive/blob/v$VERSION/CHANGELOG.md"
 
+          # Domma vendors this package's declarations into its own generated
+          # types; a pin moved without them makes its next Cut a release stop
+          # at "The build left changes". Regenerate them in the same PR.
+          if node -e "process.exit(require('./package.json').scripts?.['build:types'] ? 0 : 1)"; then
+            npm ci --no-audit --no-fund --ignore-scripts
+            npm run build:types
+          fi
+
           git diff --stat
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -am "chore: $PACKAGE $VERSION"
+          git add -A
+          git commit -m "chore: $PACKAGE $VERSION"
           git push -u origin "$BRANCH"
 
           NOTES=$(node ../source/scripts/promote-changelog.mjs --print "$VERSION" 2>/dev/null || echo "_No CHANGELOG section found for $VERSION._")
