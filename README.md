@@ -54,7 +54,7 @@ filter, delete and persist, in about 120 lines. Every listing in it is under tes
 ## Contents
 
 - [Tutorial](Tutorial.md) - build a contacts system, step by step
-- [Install](#install) · [Quick start](#quick-start) · [A complete small app](#a-complete-small-app)
+- [Install](#install) · [Download examples](#download-runnable-examples) · [Quick start](#quick-start) · [A complete small app](#a-complete-small-app)
 - [Reactive core](#reactive-core) - [`observable`](#observable) · [`observableArray`](#observablearray) ·
   [`computed`](#computed) · [extenders](#extenders) · [`effect`](#effect) · [`subscribe`](#subscribe) ·
   [Batching](#batching-and-flushsync) · [Disposal](#disposal)
@@ -99,6 +99,16 @@ TypeScript declarations ship in the package - nothing to install from `@types`. 
 
 The reactive core (`observable`, `computed`, `effect`, expressions, contexts, the renderer) needs **no DOM** and runs in
 Node or a worker. Only the compiler functions touch `document`, and only when called.
+
+### Download runnable examples
+
+Prefer a folder you can open, run and change? [Download the starter examples from the website](https://reactive.dommajs.org/media/downloads/domma-reactive-examples.zip), extract the ZIP and open **`index.html`**.
+
+The bundle includes six standalone examples: a counter with derived values, a two-way greeting, a keyed to-do list, computed totals, live filtering and independent components. It includes a local copy of the published library, shared styles and a **`README.md`** explaining every example and its files.
+
+No npm install, CDN connection, backend or build step is needed to run the examples. If your browser blocks local scripts, the included README explains how to serve the folder with `python3 -m http.server 8080`.
+
+The ZIP contains a fixed library version recorded in `bundle.json` and `vendor/domma-reactive/package.json`; it does not update itself. Keep using npm when you want package-managed updates. The website's [download page](https://reactive.dommajs.org/use#download-examples) describes the contents, and the [tutorials](https://reactive.dommajs.org/tutorials) cover the next steps.
 
 ## Quick start
 
