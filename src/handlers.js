@@ -244,11 +244,11 @@ export function resolveWriteTarget(ast, context) {
  */
 const textHandler = {
     tracks: true,
-    update({binding, nodes, context, render}) {
-        // `tmpl` is the mixed text of a text-only element ("Dear {{who}},"),
-        // rendered whole. The renderer escapes for HTML; textContent takes text.
-        const text = binding.tmpl !== undefined
-            ? decodeAttribute(render(binding.tmpl, context.$data))
+    update({binding, nodes, context}) {
+        // `pieces` is the mixed text of a text-only element ("Dear {{who}},"):
+        // literal strings and evaluators, joined.
+        const text = binding.pieces !== undefined
+            ? binding.pieces.map((piece) => (typeof piece === 'string' ? piece : str(piece(context)))).join('')
             : str(binding.evaluate(context));
         for (const el of nodes) {
             el.textContent = text;

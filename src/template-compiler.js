@@ -101,16 +101,28 @@ const PARTIAL = /\{\{>\s*[^{}]+?\s*\}\}/;
  * OUTER item. Nothing was wrong enough to say anything about, which is the
  * problem. See the warning in `annotate`.
  */
-const EACH_ATTRIBUTE = /\sdata-each\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/;
+const EACH_ATTRIBUTE = /\sdata-each\s*=\s*(?:"([^"]*)"|'([^']*)')/;
 
 /** Opening HTML tag, tolerating quoted attribute values that contain > */
 const OPEN_TAG = /<([a-zA-Z][\w:-]*)((?:"[^"]*"|'[^']*'|[^>"'])*?)(\/?)>/g;
 
 /** An attribute with a quoted value */
-const ATTR = /([\w:@.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+// An unquoted value runs to the next whitespace, as HTML reads it - `=` and
+// quotes inside it included (`data-if=a===b`). OPEN_TAG has already ended the
+// tag at its `>`.
+const ATTR = /([\w:@.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`][^\s>]*))/g;
 
 /** The value an ATTR match captured, whichever way it was quoted - or not. */
 const attrValue = (a) => a[2] ?? a[3] ?? a[4] ?? '';
+
+/**
+ * Whether the `/` OPEN_TAG read as self-closing is really the end of an
+ * unquoted value: in `<a href=/x/>` HTML gives href "/x/" and an open element.
+ */
+const slashInValue = (tag) => tag[3] === '/' && /=[^\s"']\S*$/.test(tag[2] || '');
+
+/** A tag's attribute text, with a value's trailing `/` put back. */
+const attrBlobOf = (tag) => (tag[2] || '') + (slashInValue(tag) ? '/' : '');
 
 /** A path we can resolve against the data object (excludes helper expressions) */
 const SIMPLE_PATH = /^[A-Za-z_$][\w$]*(?:\.[\w$]+)*$/;
@@ -350,7 +362,7 @@ function elementRange(source, tag) {
     const start = tag.index;
     const afterOpen = start + tag[0].length;
 
-    if (tag[3] === '/' || VOID_ELEMENTS.has(name.toLowerCase())) return [start, afterOpen];
+    if ((tag[3] === '/' && !slashInValue(tag)) || VOID_ELEMENTS.has(name.toLowerCase())) return [start, afterOpen];
 
     const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const pattern = new RegExp(`<(/?)${escaped}(?=[\\s/>])`, 'gi');
@@ -386,7 +398,7 @@ function scanRegionElements(template) {
     const found = [];
 
     for (const tag of template.matchAll(OPEN_TAG)) {
-        const attrBlob = tag[2] || '';
+        const attrBlob = attrBlobOf(tag);
         if (!attrBlob.includes('data-')) continue;
 
         for (const a of attrBlob.matchAll(ATTR)) {
@@ -798,7 +810,7 @@ export function annotate(rawTemplate, options = {}) {
     // looks close enough to working to survive review.
     const inertEach = EACH_ATTRIBUTE.exec(rawTemplate);
     if (inertEach !== null) {
-        const expr = inertEach[1] ?? inertEach[2] ?? inertEach[3] ?? '';
+        const expr = inertEach[1] ?? inertEach[2] ?? '';
         warn(
             'inert-each',
             `data-each="${expr}" does nothing here. It is an applyBindings spelling, and this ` +
@@ -1101,10 +1113,12 @@ export function annotate(rawTemplate, options = {}) {
             if (hostsDone.has(host.tagEnd)) continue;
             hostsDone.add(host.tagEnd);
 
-            const tmpl = annotated.slice(host.tagEnd + 1, host.close);
+            // The parser drops a newline straight after <textarea>; so must this.
+            const tmpl = annotated.slice(host.tagEnd + 1, host.close)
+                .replace(host.name === 'textarea' ? /^\r?\n/ : /^(?!)/, '');
             const id = nextId('text');
             textEdits.push({index: markAt, text: ` data-dm-t="${id}"`, order: OPENING});
-            bindings.push({id, kind: 'text', expr: tmpl, tmpl, deps: collectDeps(tmpl), prime: true, nodes: null});
+            bindings.push({id, kind: 'text', expr: tmpl, ...mixedText(tmpl, options, warn), prime: true, nodes: null});
             continue;
         }
 
@@ -1138,7 +1152,8 @@ export function annotate(rawTemplate, options = {}) {
     const droppedByRegion = new Map();
 
     for (const tag of [...annotated.matchAll(OPEN_TAG)]) {
-        const attrBlob = tag[2] || '';
+        const attrBlob = attrBlobOf(tag);
+        const blobStart = tag.index + 1 + tag[1].length;
         const shiftedTag = inRanges(tag.index, shifted2);
 
         const parts = [];
@@ -1202,8 +1217,18 @@ export function annotate(rawTemplate, options = {}) {
                 continue;
             }
 
-            if (shiftedTag) continue;
             if (!value.includes('{{')) continue;
+
+            // An unquoted placeholder is quoted in the markup that gets painted.
+            // Left bare, `title={{t}}` rendered a value with a space in it as a
+            // second attribute - one the data got to name.
+            if (a[4] !== undefined) {
+                const at = blobStart + a.index + a[0].length - a[4].length;
+                attrEdits.push({index: at, text: '"', order: OPENING});
+                attrEdits.push({index: at + a[4].length, text: '"', order: CLOSING});
+            }
+
+            if (shiftedTag) continue;
 
             const deps = collectDeps(value);
             if (deps.size === 0) continue;
@@ -1212,7 +1237,7 @@ export function annotate(rawTemplate, options = {}) {
         }
 
         // Marker goes just before the tag's closing ">" (or "/>")
-        const insertAt = tag.index + tag[0].length - (tag[3] ? 2 : 1);
+        const insertAt = tag.index + tag[0].length - (tag[3] && !slashInValue(tag) ? 2 : 1);
 
         if (parts.length > 0) {
             const id = nextId('attr');
@@ -1249,6 +1274,33 @@ export function annotate(rawTemplate, options = {}) {
     }
 
     return {annotated, bindings, slots};
+}
+
+/**
+ * Mixed text of a text-only element ("Dear {{who}},") as literal pieces and
+ * evaluators, in order. Each interpolation is prepared exactly as one in
+ * ordinary text is, so `$index`, `@index` and expressions mean what they mean
+ * anywhere else in the row.
+ *
+ * @returns {{pieces: Array<string|Function>, deps: Set<string>}}
+ */
+function mixedText(tmpl, options, warn) {
+    const pieces = [];
+    const deps = new Set();
+    let last = 0;
+
+    for (const m of tmpl.matchAll(INTERP)) {
+        pieces.push(decodeAttribute(tmpl.slice(last, m.index)));
+        const binding = textBinding(m[1].trim(), options, warn);
+        if (binding !== null) {
+            pieces.push(binding.evaluate);
+            for (const dep of binding.deps) deps.add(dep);
+        }
+        last = m.index + m[0].length;
+    }
+    pieces.push(decodeAttribute(tmpl.slice(last)));
+
+    return {pieces, deps};
 }
 
 /**

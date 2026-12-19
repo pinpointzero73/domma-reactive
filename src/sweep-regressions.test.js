@@ -276,6 +276,32 @@ describe('compiled text in awkward places', () => {
         expect(host.querySelector('textarea').value).toBe('Dear Bo,');
     });
 
+    it('drops the newline after <textarea>, as the parser does', () => {
+        const host = document.createElement('div');
+        const who = observable('Al');
+        compile('<textarea>\nDear {{who.value}},\n</textarea>', {who}, host, undefined, {reactive: true});
+        flushSync();
+        expect(host.querySelector('textarea').value).toBe('Dear Al,\n');
+    });
+
+    it('gives mixed text in a keyed row its context names', () => {
+        const host = document.createElement('div');
+        const rows = observableArray([{id: 'a', n: 1}, {id: 'b', n: 2}]);
+        const t = observable('T');
+        compile(
+            '{{#each rows.value key=id}}<textarea>{{@index}}/{{$index + 1}} {{n}} {{$parent.t.value}}</textarea>{{/each}}',
+            {rows, t}, host, undefined, {reactive: true}
+        );
+        flushSync();
+        const values = () => [...host.querySelectorAll('textarea')].map((el) => el.value);
+        expect(values()).toEqual(['0/1 1 T', '1/2 2 T']);
+
+        t.value = 'U';
+        rows.reverse();
+        flushSync();
+        expect(values()).toEqual(['0/1 2 U', '1/2 1 U']);
+    });
+
     it('still leaves <style> alone, with a warning', () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
         const host = document.createElement('div');
@@ -313,6 +339,52 @@ describe('additions', () => {
         expect(isReactive(computed(() => 1))).toBe(true);
         expect(isReactive({value: 1})).toBe(false);
         expect(isReactive(null)).toBe(false);
+    });
+
+    it('reads an unquoted value to the next space, "=" and trailing "/" included', () => {
+        const host = document.createElement('div');
+        const a = observable(1);
+        const id = observable(7);
+        compile(
+            '<p id=p data-if=a.value===2>shown</p><i data-bind-title=a.value===2?1:2></i>'
+            + '<a id=q href=/p?a=1&amp;b={{id.value}}>q</a><a id=s href=/x/{{id.value}}/>s</a>',
+            {a, id}, host, undefined, {reactive: true}
+        );
+        flushSync();
+        expect(host.querySelector('#p')).toBe(null);
+        expect(host.querySelector('i').title).toBe('2');
+        expect(host.querySelector('#q').getAttribute('href')).toBe('/p?a=1&b=7');
+        expect(host.querySelector('#q').hasAttribute('b')).toBe(false);
+        expect(host.querySelector('#s').getAttribute('href')).toBe('/x/7/');
+        expect(host.querySelector('#s').textContent).toBe('s');
+
+        a.value = 2;
+        id.value = 8;
+        flushSync();
+        expect(host.querySelector('#p').textContent).toBe('shown');
+        expect(host.querySelector('#q').getAttribute('href')).toBe('/p?a=1&b=8');
+        expect(host.querySelector('#s').getAttribute('href')).toBe('/x/8/');
+    });
+
+    it('does not let an unquoted placeholder spill into other attributes', () => {
+        const host = document.createElement('div');
+        compile(
+            '<p id=a title={{t}} class=x>a</p><input value={{v}}><ul>{{#each xs}}<li title={{t}}>r</li>{{/each}}</ul>',
+            {t: 'x onmouseover=alert(1)', v: 'V W', xs: [{t: 'y onclick=z()'}]}, host, undefined, {warnUnkeyed: false}
+        );
+        const p = host.querySelector('#a');
+        expect(p.title).toBe('x onmouseover=alert(1)');
+        expect(p.hasAttribute('onmouseover')).toBe(false);
+        expect(p.className).toBe('x');
+        expect(host.querySelector('input').getAttribute('value')).toBe('V W');
+        expect(host.querySelector('li').title).toBe('y onclick=z()');
+        expect(host.querySelector('li').hasAttribute('onclick')).toBe(false);
+    });
+
+    it('does not mistake prose for a data-each attribute', () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        compile('<p title="x data-each=rows y">some text data-each=rows here</p>', {}, document.createElement('div'));
+        expect(warn).not.toHaveBeenCalled();
     });
 
     it('reads unquoted attribute values in a compiled template', () => {

@@ -30,18 +30,11 @@
  * item. Lookup is by key rather than by scanning the DOM, so an item that has
  * not moved costs a comparison and nothing else.
  *
- * ── Moves are in order, not minimal ──────────────────────────────────────────
+ * ── Moves are minimal ────────────────────────────────────────────────────────
  *
- * DEFERRED, and logged here rather than quietly omitted, per design spec §2:
- * step 3 places nodes in order, which is correct for append, prepend, insert,
- * remove and reorder, but performs more DOM moves than strictly necessary. The
- * known refinement is to compute the longest increasing subsequence of the
- * previous positions and move only the items outside it; reversing a list of n
- * items then costs n-1 moves instead of n, and a single item dragged from the
- * end to the front costs 1 instead of n. Neither the correctness of the result
- * nor node identity depends on it - an instance that is moved is the same
- * instance, with the same nodes and the same effects - so it is a performance
- * refinement and nothing more.
+ * Step 3 keeps the longest run of instances whose previous positions are
+ * already in order and moves only the rest (see `place`), so one item dragged
+ * from the end to the front is one move.
  *
  * ── Disposal is the dangerous part ───────────────────────────────────────────
  *
