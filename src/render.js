@@ -274,7 +274,7 @@ function interpolate(template, data, options) {
  *
  * @returns {{close: number, alternate: number}} close is -1 when unmatched
  */
-function findClose(template, kind, from) {
+export function findClose(template, kind, from) {
     let depth = 0;
     let alternate = -1;
 
@@ -307,9 +307,16 @@ function findClose(template, kind, from) {
 /** The data context for one `{{#each}}` item, matching Domma's `utils.render`. */
 function itemContext(item, index, length) {
     const loop = {'@index': index, '@first': index === 0, '@last': index === length - 1};
-    return item !== null && typeof item === 'object'
-        ? {...item, ...loop}
-        : {'.': item, ...loop};
+    if (item === null || typeof item !== 'object') return {'.': item, ...loop};
+
+    // A view onto the item, not a copy of it. `{...item}` kept own properties
+    // only, so a getter on a class - `get fullName()` - was undefined inside
+    // the loop and nowhere else. The proxy's own target is an empty object
+    // because a frozen item could not otherwise be given the loop variables.
+    return new Proxy({}, {
+        get: (_, key) => (Object.hasOwn(loop, key) ? loop[key] : key === '.' ? item : Reflect.get(item, key, item)),
+        has: (_, key) => Object.hasOwn(loop, key) || key === '.' || Reflect.has(item, key)
+    });
 }
 
 /**
@@ -338,7 +345,7 @@ export function render(template, data = {}, options = {}) {
     // An unmatched opener is a typo, not a crash. Render what is there.
     if (close === -1) return interpolate(template, data, options);
 
-    const hasElse = kind === 'if' && alternate !== -1 && alternate < close;
+    const hasElse = (kind === 'if' || kind === 'each') && alternate !== -1 && alternate < close;
     const consequent = template.slice(bodyStart, hasElse ? alternate : close);
     const alternative = hasElse ? template.slice(alternate + '{{else}}'.length, close) : '';
 
@@ -356,9 +363,11 @@ export function render(template, data = {}, options = {}) {
         middle = truthy(value) ? '' : render(consequent, data, options);
     } else if (kind === 'each') {
         const items = liveItems(value);
-        middle = items
-            .map((item, index) => render(consequent, itemContext(item, index, items.length), options))
-            .join('');
+        middle = items.length === 0
+            ? render(alternative, data, options)
+            : items
+                .map((item, index) => render(consequent, itemContext(item, index, items.length), options))
+                .join('');
     } else {
         // with - a non-object context renders nothing, as Domma's does.
         middle = value !== null && typeof value === 'object'

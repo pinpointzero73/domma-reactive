@@ -1310,7 +1310,8 @@ renderTemplate('{{#each xs}}<li>{{name}}</li>{{/each}}', {xs: [{name: 'a'}]});
 renderTemplate('{{> row}}', {n: 1}, {partials: {row: '<i>{{n}}</i>'}});
 ```
 
-It supports `{{x}}`, `{{{x}}}`, `{{#if}}` / `{{else}}`, `{{#unless}}`, `{{#each}}`, `{{#with}}`, `{{> partial}}`,
+It supports `{{x}}`, `{{{x}}}`, `{{#if}}` / `{{else}}`, `{{#unless}}`, `{{#each}}` (with `{{else}}` for an empty list,
+keyed or not), `{{#with}}`, `{{> partial}}`,
 `{{.}}`, `{{@index}}`, `{{@first}}`, `{{@last}}` and `{{! comments }}`. Interpolations escape; triple-staches do not.
 
 ### Divergences from Domma's `utils.render`
@@ -1381,7 +1382,7 @@ expressionDependencies('$parent.name');       // Set {} - position, not state
 
 | Category      | Forms                                            |
 |---------------|--------------------------------------------------|
-| Paths         | `a`, `a.b.c`, `a[0]`, `a[key]`, `a['x']`         |
+| Paths         | `a`, `a.b.c`, `a[0]`, `a[key]`, `a['x']`; `a?.b` is accepted and means `a.b` (reads are already null-safe) |
 | Literals      | `'str'`, `"str"`, `1`, `1.5`, `1e3`, `true`, `false`, `null` |
 | Objects       | `{a: x, 'b-c': y}` - name or string keys          |
 | Arrays        | `[a, b, 'c']`, and `[a, b][i]`                    |
@@ -1485,7 +1486,7 @@ Thirty-three names. Anything not listed here is an internal detail and may chang
 | `Dep` | class - one reactive slot; `track()`, `trigger()` |
 | `DepMap` | class - lazily-populated keyed collection of `Dep`s |
 | `Computation` | class - the node type behind `computed` and `effect` |
-| `trackingProxy` | `(target, depFor, {onSet?}) → Proxy` - wrap a host store's data so reads are tracked |
+| `trackingProxy` | `(target, depFor, {onSet?}) → Proxy` - wrap a host store's data so reads are tracked, including `Object.keys()` when a key is added or deleted through the proxy |
 
 **Bindings**
 

@@ -187,7 +187,7 @@ const IDENT_PART = /[\p{ID_Continue}$\u200C\u200D]/u;
 
 /** Punctuators, longest first so that maximal munch falls out of the order. */
 const PUNCTUATORS = [
-    '===', '!==', '&&', '||', '<=', '>=', '??', '==', '!=',
+    '===', '!==', '&&', '||', '<=', '>=', '??', '?.', '==', '!=',
     '<', '>', '+', '-', '*', '/', '%', '!', '?', ':', '.', ',',
     '(', ')', '[', ']', '{', '}', '='
 ];
@@ -418,7 +418,7 @@ function parseSource(source, allowMethodCalls = false) {
 
                 // Member access and calls bind tighter than everything.
                 if (POSTFIX_BP > minBp
-                    && (token.value === '.' || token.value === '[' || token.value === '(')) {
+                    && (token.value === '.' || token.value === '?.' || token.value === '[' || token.value === '(')) {
                     left = parsePostfix(left);
                     continue;
                 }
@@ -549,10 +549,16 @@ function parseSource(source, allowMethodCalls = false) {
     }
 
     function parsePostfix(left) {
-        if (eat('.')) {
+        // `a?.b` is `a.b`: every member read here is already null-safe, so the
+        // optional form is accepted for the author who types it by habit and
+        // means nothing more. `a?.[k]` and `f?.(x)` fall through to their plain forms.
+        const optional = eat('?.');
+        if (optional && (at('[') || at('('))) return parsePostfix(left);
+
+        if (optional || eat('.')) {
             const token = peek();
             if (token.type !== 'ident') {
-                fail(`expected a property name after "." but found ${describe(token)}`);
+                fail(`expected a property name after "${optional ? '?.' : '.'}" but found ${describe(token)}`);
             }
             i++;
             return node({type: 'Member', object: left, property: token.value, computed: false});

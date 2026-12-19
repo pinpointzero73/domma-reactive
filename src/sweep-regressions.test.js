@@ -4,8 +4,8 @@
  */
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {
-    applyBindings, compile, computed, effect, evaluateExpression, flushSync, isReactive,
-    observable, observableArray, renderTemplate
+    DepMap, applyBindings, compile, computed, effect, evaluateExpression, flushSync, isReactive,
+    observable, observableArray, registerComponent, renderTemplate, trackingProxy, unregisterComponent
 } from './index.js';
 
 const macrotask = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -459,5 +459,113 @@ describe('additions', () => {
                 expect(list.order()).toBe(next);
             }
         });
+    });
+});
+
+describe('follow-ups', () => {
+    it('keeps class getters, and frozen items, inside a string-rendered {{#each}}', () => {
+        class Person {
+            #first;
+            constructor(first, last) { this.#first = first; this.last = last; }
+            get full() { return `${this.#first} ${this.last}`; }
+        }
+        const people = [new Person('Ada', 'L'), Object.freeze({full: 'Bo F', last: 'F'})];
+        expect(renderTemplate('{{#each people}}{{@index}}:{{full}}/{{last}}{{#if @last}}.{{/if}} {{/each}}', {people}))
+            .toBe('0:Ada L/L 1:Bo F/F. ');
+        expect(renderTemplate('{{#each xs}}{{.}}|{{/each}}', {xs: [1, [2, 3], 'a']})).toBe('1|2,3|a|');
+        expect(renderTemplate("{{#each people}}{{ last === 'L' ? 'yes' : 'no' }}{{/each}}", {people})).toBe('yesno');
+    });
+
+    it('accepts optional chaining as a plain member read', () => {
+        const data = {user: {name: 'Ada', tags: ['x']}, none: null};
+        expect(evaluateExpression('user?.name', data)).toBe('Ada');
+        expect(evaluateExpression('none?.name', data)).toBe(undefined);
+        expect(evaluateExpression('none?.name ?? "anon"', data)).toBe('anon');
+        expect(evaluateExpression('user?.tags?.[0]', data)).toBe('x');
+        expect(evaluateExpression('user?.name ? 1 : 2', data)).toBe(1);
+        expect(evaluateExpression('none ? 1 : 2', data)).toBe(2);
+        expect(evaluateExpression('len?.(user.tags)', data)).toBe(1);
+    });
+
+    it('renders {{else}} for an empty unkeyed {{#each}}', () => {
+        const tpl = '{{#each xs}}<i>{{.}}</i>{{else}}none{{/each}}';
+        expect(renderTemplate(tpl, {xs: []})).toBe('none');
+        expect(renderTemplate(tpl, {})).toBe('none');
+        expect(renderTemplate(tpl, {xs: [1, 2]})).toBe('<i>1</i><i>2</i>');
+        expect(renderTemplate('{{#each xs}}{{#if .}}y{{else}}n{{/if}}{{/each}}', {xs: [0, 1]})).toBe('ny');
+    });
+
+    it('shows and hides the {{else}} of a keyed {{#each}} as rows come and go', () => {
+        const host = document.createElement('div');
+        const rows = observableArray([]);
+        compile(
+            '<ul>{{#each rows.value key=id}}<li>{{id}}{{#if id}}!{{else}}?{{/if}}</li>{{else}}<li class="empty">Nothing yet</li>{{/each }}</ul>',
+            {rows}, host, undefined, {reactive: true}
+        );
+        flushSync();
+        const text = () => [...host.querySelectorAll('li')].map((li) => li.textContent).join(',');
+        expect(text()).toBe('Nothing yet');
+
+        rows.push({id: 1}, {id: 0});
+        flushSync();
+        expect(text()).toBe('1!,0?');
+        const first = host.querySelector('li');
+
+        rows.push({id: 2});
+        flushSync();
+        expect(host.querySelector('li')).toBe(first);
+
+        rows.removeAll();
+        flushSync();
+        expect(text()).toBe('Nothing yet');
+    });
+
+    it('compiles a component once per render function', () => {
+        registerComponent('sweep-twice', {template: '<u title="{{n}}">x</u>'});
+        const custom = vi.fn(renderTemplate);
+        const a = document.createElement('div');
+        const b = document.createElement('div');
+        const markup = '<div data-component="\'sweep-twice\'" data-param-n="\'abc\'"></div>';
+        const one = compile(markup, {}, a, undefined, {reactive: true});
+        const two = compile(markup, {}, b, custom, {reactive: true});
+        flushSync();
+        expect(a.querySelector('u').title).toBe('abc');
+        expect(b.querySelector('u').title).toBe('abc');
+        // The second compile's component must render through ITS renderer.
+        expect(custom.mock.calls.some(([tpl]) => tpl === '{{n}}')).toBe(true);
+        one.destroy();
+        two.destroy();
+        unregisterComponent('sweep-twice');
+    });
+
+    it('re-runs a reader of the keys when one is added or deleted through a tracking proxy', () => {
+        const deps = new DepMap();
+        const state = trackingProxy({a: 1}, (key) => deps.for(key));
+        const seen = [];
+        effect(() => seen.push(Object.keys(state).join('')));
+
+        state.b = 2;
+        flushSync();
+        state.b = 3;            // not a new key: the key readers stay quiet
+        flushSync();
+        delete state.a;
+        flushSync();
+        delete state.b;
+        flushSync();
+
+        expect(seen).toEqual(['a', 'ab', 'b', '']);
+    });
+
+    it('still routes writes through onSet, and reports a new key', () => {
+        const deps = new DepMap();
+        const target = {};
+        const onSet = vi.fn((key, value) => { target[key] = value; });
+        const state = trackingProxy(target, (key) => deps.for(key), {onSet});
+        const seen = [];
+        effect(() => seen.push(Object.keys(state).length));
+        state.x = 1;
+        flushSync();
+        expect(onSet).toHaveBeenCalledWith('x', 1);
+        expect(seen).toEqual([0, 1]);
     });
 });
