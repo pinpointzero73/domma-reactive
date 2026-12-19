@@ -573,6 +573,10 @@ handler remembers the tokens it applied and swaps only those:
 <p class="card" data-bind-class="isActive && 'on'"></p>
 ```
 
+An object or an array works too: `data-bind-class="{on: isActive, muted: !isActive}"` turns each key on or off by
+its value, and `data-bind-class="['card', isActive && 'on']"` takes any mix of the forms.
+
+
 A falsy value contributes no classes at all, which is what makes that idiom work - `isActive && 'on'` is `false`, not
 `''`, when it is off.
 
@@ -1541,7 +1545,7 @@ deliberate rather than incidental.
 | Knockout | domma-reactive |
 |----------|----------------|
 | `text: name` | `data-bind-text="name"` |
-| `css: {on: isActive}` | `data-bind-class="isActive && 'on'"` |
+| `css: {on: isActive}` | `data-bind-class="{on: isActive}"` or `data-bind-class="isActive && 'on'"` |
 | `style: {color: shade}` | `data-bind-style-color="shade"`, or `data-bind-style="look"` |
 | `attr: {href: url}` | `data-bind-href="url"` |
 | `value: query` / `textInput: query` | `data-model="query"` |

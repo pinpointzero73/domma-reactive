@@ -8,6 +8,36 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Entries before 0.4.2 were reconstructed from the tag history and are summaries rather than
 contemporaneous notes.
 
+## [Unreleased]
+
+### Security
+
+- **Data is no longer read as template by the string renderer.** A value holding `{{{bio}}}`, shown through a `{{> partial}}`, was escaped, emitted, and then scanned again - so `bio` came out unescaped. `{{{triple}}}` output was rescanned by the `{{ }}` pass the same way. Interpolation is now a single pass.
+- Plain paths (`{{constructor.name}}`) refuse `__proto__`, `constructor` and `prototype`, as expressions already did.
+
+### Fixed
+
+- **`data-model` on a number input no longer eats decimals.** Typing `1.0` wrote 1 to the model and the control was rewritten to `1`, so `1.05` could not be entered.
+- **An effect that writes what it reads no longer freezes the page.** After 100 flushes in a row that each queue another, the loop is stopped with a warning naming what was pending.
+- **`{{x}}` in a `<textarea>` or `<option>` is bound.** The textarea showed `<span data-dm-t=...>` as text and the option never updated. When the interpolation is the element's whole content the element is bound directly; mixed text there renders once and warns.
+- Text after a bare `<` (`a < b {{x}}`) is bound instead of being mistaken for an attribute.
+- **`computed(fn, {onNotify})` is called**, once per flush in which the value changed. It was typed and documented but never fired.
+- An observable used as an operand no longer throws a `ReferenceError` outside a browser.
+- Named and numeric entities in a bound attribute (`title="Caf&eacute; {{name}}"`) are decoded instead of appearing as literal text after the first update.
+- `data-bind-class` given an object no longer sets the class `[object Object]` - see Added.
+- A partial that includes itself stops at 32 levels with a warning instead of overflowing the stack.
+- An effect that disposes itself mid-run no longer re-subscribes to what it reads afterwards.
+
+### Added
+
+- `data-bind-class` takes an object (`{on: isActive}`) or an array, as well as a string.
+
+### Changed
+
+- A computed that nothing reads lets go of its sources when they change, and collects them again on the next read, so a forgotten computed can be garbage collected.
+- A computed pulled by a dependent during a flush is not evaluated a second time in the same flush.
+- A component's `create()` runs untracked.
+
 ## [1.3.3] - 2026-12-09
 
 ### Fixed

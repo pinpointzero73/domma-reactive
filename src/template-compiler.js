@@ -61,7 +61,7 @@
 
 import {guardReactive} from './brand.js';
 import {toContext} from './context.js';
-import {compileExpression, expressionDependencies, parseExpression} from './expression.js';
+import {BLOCKED_KEYS, compileExpression, expressionDependencies, parseExpression} from './expression.js';
 import {bindingHandler, claimAttribute} from './handlers.js';
 import {decodeAttribute} from './entities.js';
 import {
@@ -228,6 +228,7 @@ function resolvePath(data, expr) {
     let value = data;
     for (const part of parts) {
         if (value === null || value === undefined) return undefined;
+        if (BLOCKED_KEYS.has(part)) return undefined;
         value = value[part];
     }
     return value;
@@ -290,9 +291,46 @@ export function scanBlocks(template) {
  * rather than in text content.
  */
 function isInsideTag(source, index) {
-    const lastOpen = source.lastIndexOf('<', index);
+    // Only a `<` that can start a tag counts: `a < b {{x}}` is text, and reading
+    // its `<` as a tag left the interpolation unbound.
+    let lastOpen = source.lastIndexOf('<', index);
+    while (lastOpen !== -1 && !/[A-Za-z/!]/.test(source[lastOpen + 1] ?? '')) {
+        lastOpen = lastOpen === 0 ? -1 : source.lastIndexOf('<', lastOpen - 1);
+    }
     if (lastOpen === -1) return false;
     return lastOpen > source.lastIndexOf('>', index);
+}
+
+const OPEN_TAG_AT = new RegExp(OPEN_TAG.source, 'y');
+
+/** Elements whose content is text only: a <span> written inside one is not an element. */
+const TEXT_ONLY = ['textarea', 'option', 'title', 'script', 'style'];
+
+/**
+ * The text-only element `index` sits in, if any.
+ *
+ * @returns {{name: string, tagEnd: number, whole: boolean}|null} `tagEnd` is the
+ *          index of the open tag's `>`; `whole` says the interpolation of
+ *          `length` characters at `index` is the element's entire content.
+ */
+function textOnlyHost(source, lower, index, length) {
+    for (const name of TEXT_ONLY) {
+        const open = lower.lastIndexOf(`<${name}`, index);
+        if (open === -1 || !/[\s>]/.test(lower[open + name.length + 1] ?? '')) continue;
+        if (lower.lastIndexOf(`</${name}`, index) > open) continue;
+
+        // The tag's own end, not the first `>`: an attribute value may hold one.
+        OPEN_TAG_AT.lastIndex = open;
+        const tag = OPEN_TAG_AT.exec(source);
+        const tagEnd = tag === null ? -1 : open + tag[0].length - 1;
+        const close = lower.indexOf(`</${name}`, index);
+        if (tagEnd === -1 || tagEnd > index || close === -1) continue;
+
+        const whole = source.slice(tagEnd + 1, index).trim() === ''
+            && source.slice(index + length, close).trim() === '';
+        return {name, tagEnd, whole};
+    }
+    return null;
 }
 
 /**
@@ -1026,6 +1064,8 @@ export function annotate(rawTemplate, options = {}) {
 
     const shifted = shiftingRanges(annotated, regions);
     const textEdits = [];
+    // ASCII only: toLowerCase() can change a string's length, and these are offsets.
+    const lowered = annotated.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
     for (const m of [...annotated.matchAll(INTERP)]) {
         if (inRanges(m.index, shifted)) continue;
@@ -1036,6 +1076,26 @@ export function annotate(rawTemplate, options = {}) {
         const expr = m[1].trim();
         const binding = textBinding(expr, options, warn);
         if (binding === null) continue;
+
+        // A text-only element cannot hold the <span>: in a <textarea> it shows
+        // as markup, in an <option> the parser drops it. When the interpolation
+        // is the whole content the element itself takes the marker instead.
+        const host = textOnlyHost(annotated, lowered, m.index, m[0].length);
+        if (host !== null) {
+            if (!host.whole || host.name === 'script' || host.name === 'style') {
+                warn(
+                    `text-only:${host.name}:${expr}`,
+                    `"{{${expr}}}" inside <${host.name}> is rendered once and not kept up to date - ` +
+                    `only an interpolation that is the element's whole content can be bound there`
+                );
+                continue;
+            }
+            const id = nextId('text');
+            const selfClosing = annotated[host.tagEnd - 1] === '/';
+            textEdits.push({index: host.tagEnd - (selfClosing ? 1 : 0), text: ` data-dm-t="${id}"`, order: OPENING});
+            bindings.push({id, ...binding, nodes: null});
+            continue;
+        }
 
         const id = nextId('text');
         textEdits.push({index: m.index, text: `<span data-dm-t="${id}">`, order: OPENING});
