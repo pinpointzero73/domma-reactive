@@ -16,6 +16,14 @@ contemporaneous notes.
 - `isReactive(value)` is exported: true for an observable, observable array or computed.
 - Compiled templates read unquoted attribute values (`data-if=open`, `title={{label}}`), which were silently ignored. An unquoted placeholder is quoted in the markup that is painted, so a value with a space in it can no longer become a second attribute.
 - Mixed text in a `<textarea>` or `<option>` (`Dear {{who}},`) is kept up to date instead of rendering once with a warning.
+- Optional chaining is accepted: `user?.name`, `list?.[0]`. Member reads were already null-safe, so it means the same as `user.name`.
+- `{{#each xs}}…{{else}}…{{/each}}` renders the `{{else}}` half when the list is empty, keyed or not.
+- `trackingProxy` tracks key enumeration (`Object.keys`, `for...in`, spread) and wakes those readers when a key is added or deleted through the proxy.
+
+### Fixed
+
+- Inside a string-rendered `{{#each}}`, getters defined on a class are readable (`{{fullName}}`); the item was shallow-copied, which dropped them. `{{.}}` on an array item prints the array rather than `[object Object]`.
+- A component's compiled template is cached per render function, so a second `compile()` with its own renderer no longer gets the first caller's.
 
 ### Changed
 

@@ -583,18 +583,38 @@ export function trackingProxy(target, depFor, options = {}) {
         },
 
         set(obj, key, value, receiver) {
+            const added = typeof key === 'string' && !Reflect.has(obj, key);
             if (onSet && typeof key === 'string') {
                 onSet(key, value);
-                return true;
+            } else if (!Reflect.set(obj, key, value, receiver)) {
+                return false;
             }
-            return Reflect.set(obj, key, value, receiver);
+            if (added) depFor(KEYS).trigger();
+            return true;
         },
 
+        deleteProperty(obj, key) {
+            const had = typeof key === 'string' && Reflect.has(obj, key);
+            if (!Reflect.deleteProperty(obj, key)) return false;
+            if (had) {
+                depFor(key).trigger();
+                depFor(KEYS).trigger();
+            }
+            return true;
+        },
+
+        // Object.keys(), for...in and spread read the SET of keys rather than
+        // any one of them. Tracked as its own slot, woken when a key is added
+        // or deleted through this proxy.
         ownKeys(obj) {
+            depFor(KEYS).track();
             return Reflect.ownKeys(obj);
         }
     });
 }
+
+/** The slot that stands for "which keys exist". Not a name a field can have by accident. */
+const KEYS = '\0keys';
 
 // ── Public constructors ───────────────────────────────────────────────────────
 

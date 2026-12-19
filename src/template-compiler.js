@@ -69,7 +69,7 @@ import {
     ANCHOR_OPEN,
     parseFragment
 } from './nodes.js';
-import {EXPRESSION_HINT, render as defaultRender} from './render.js';
+import {EXPRESSION_HINT, findClose, render as defaultRender} from './render.js';
 import {registerComponentHandler} from './components.js';
 import {registerEachHandler} from './reconciler.js';
 import {createRuntime} from './runtime.js';
@@ -776,6 +776,46 @@ function prepareExpression(source, handler, options) {
 // ── Compilation ───────────────────────────────────────────────────────────────
 
 /**
+ * `{{#each xs key=id}}row{{else}}empty{{/each}}` →
+ * `{{#each xs key=id}}row{{/each}}{{#unless xs}}empty{{/unless}}`.
+ *
+ * A keyed block's body is compiled once into a row template, and the reconciler
+ * has no notion of "no rows", so the empty state cannot live inside it. As a
+ * sibling `{{#unless}}` it is an ordinary region that follows the same
+ * collection. An unkeyed block needs none of this: the renderer handles its
+ * `{{else}}` itself.
+ */
+function liftEachElse(template) {
+    if (!template.includes('{{else}}')) return template;
+
+    const open = /\{\{#each\s+([^}]+?)\s*\}\}/g;
+    const closeTag = /\{\{\/each\s*\}\}/y;
+    let out = template;
+    let m;
+
+    while ((m = open.exec(out)) !== null) {
+        const keyed = parseKeyed(m[1]);
+        if (keyed === null) continue;
+
+        const {close, alternate} = findClose(out, 'each', m.index + m[0].length);
+        if (close === -1 || alternate === -1 || alternate > close) continue;
+
+        closeTag.lastIndex = close;
+        const closeLength = closeTag.exec(out)?.[0].length ?? '{{/each}}'.length;
+
+        // The scan resumes just after this opener, so a keyed list nested in
+        // either half is lifted in its turn.
+        out = out.slice(0, alternate)
+            + `{{/each}}{{#unless ${keyed.collection}}}`
+            + out.slice(alternate + '{{else}}'.length, close)
+            + '{{/unless}}'
+            + out.slice(close + closeLength);
+    }
+
+    return out;
+}
+
+/**
  * Annotate a template with anchors and build the static binding list.
  *
  * @param {string} rawTemplate
@@ -783,7 +823,8 @@ function prepareExpression(source, handler, options) {
  * @param {string} [options.template] a name for this template, used in warnings
  * @returns {{annotated: string, bindings: Array}}
  */
-export function annotate(rawTemplate, options = {}) {
+export function annotate(sourceTemplate, options = {}) {
+    const rawTemplate = liftEachElse(sourceTemplate);
     const bindings = [];
     const slots = [];
     const warnedHere = new Set();
@@ -1444,10 +1485,16 @@ const componentFactories = new WeakMap();
 
 /** Compile once per definition, then clone per instance. */
 function factoryForComponent(definition, name, render, options) {
-    let factory = componentFactories.get(definition);
+    // Per render function as well: a factory carries the renderer it was built
+    // with, and a second compile() passing a different one must not be handed
+    // the first caller's.
+    let byRender = componentFactories.get(definition);
+    if (byRender === undefined) componentFactories.set(definition, (byRender = new Map()));
+
+    let factory = byRender.get(render);
     if (factory === undefined) {
         factory = componentFactory(definition.template, `component ${name}`, render, options);
-        componentFactories.set(definition, factory);
+        byRender.set(render, factory);
     }
     return factory;
 }
