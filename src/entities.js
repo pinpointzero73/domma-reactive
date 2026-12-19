@@ -15,12 +15,39 @@
  * in two passes - entities, then `&amp;` - would turn it into `<`, which is the
  * classic double-decode and a real bug in a template compiler.
  */
-const ENTITY = /&(?:lt|gt|quot|apos|nbsp|amp|#39|#x27|#47|#x2[Ff]|#96|#x60);/g;
-const ENTITY_TEXT = {
+const ENTITY = /&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|[A-Za-z][A-Za-z0-9]*);/g;
+const ENTITY_TEXT = new Map(Object.entries({
     '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'",
-    '&#39;': "'", '&#x27;': "'", '&nbsp;': ' ', '&amp;': '&',
+    '&#39;': "'", '&#x27;': "'", '&nbsp;': ' ', '&amp;': '&',
     '&#47;': '/', '&#x2F;': '/', '&#x2f;': '/', '&#96;': '`', '&#x60;': '`'
-};
+}));
+
+/**
+ * One entity to its text. The short table above covers what a serialiser
+ * writes; anything else (`&eacute;`, `&copy;`, `&#233;`) is an author's own, and
+ * left undecoded it reached setAttribute as the literal text "&eacute;".
+ *
+ * A named entity is resolved by the document's own parser, one entity at a
+ * time, and remembered. With no document (a string render under Node) it is
+ * left exactly as written.
+ */
+function decodeEntity(match, decimal, hex) {
+    const known = ENTITY_TEXT.get(match);
+    if (known !== undefined) return known;
+
+    let text = match;
+    if (decimal !== undefined || hex !== undefined) {
+        const code = decimal !== undefined ? Number(decimal) : parseInt(hex, 16);
+        if (code > 0 && code <= 0x10FFFF && (code < 0xD800 || code > 0xDFFF)) text = String.fromCodePoint(code);
+    } else if (typeof document !== 'undefined') {
+        const scratch = document.createElement('textarea');
+        scratch.innerHTML = match;
+        text = scratch.value;
+    }
+
+    ENTITY_TEXT.set(match, text);
+    return text;
+}
 
 /**
  * An attribute value, as the DOM would have given it to getAttribute().
@@ -42,6 +69,6 @@ const ENTITY_TEXT = {
  * markup and `&quot;` inside a double-quoted value is load-bearing.
  */
 export function decodeAttribute(value) {
-    return value.includes('&') ? value.replace(ENTITY, (m) => ENTITY_TEXT[m]) : value;
+    return value.includes('&') ? value.replace(ENTITY, decodeEntity) : value;
 }
 

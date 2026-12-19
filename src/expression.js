@@ -787,10 +787,10 @@ class ReactiveOperand extends Error {}
 
 function operand(value, from) {
     if (!isReactive(value)) return value;
+    const name = from.type === 'Identifier' ? from.name
+        : from.type === 'Member' && !from.computed ? `…${from.property}` : 'an operand';
     if (!warnedOperands.has(from)) {
         warnedOperands.add(from);
-        const name = from.type === 'Identifier' ? from.name
-            : from.type === 'Member' && !from.computed ? `…${from.property}` : 'an operand';
         console.warn(
             `${PREFIX} "${name}" is an observable used in an expression, not its value - ` +
             `use "${name}.value". The expression reads as undefined until then.`

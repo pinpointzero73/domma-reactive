@@ -46,7 +46,7 @@
  */
 
 import {isReactive} from './brand.js';
-import {evaluateExpression} from './expression.js';
+import {BLOCKED_KEYS, evaluateExpression} from './expression.js';
 
 /** {{#kind expr}} - a block opener. */
 const OPEN = /\{\{#(if|unless|each|with)\s+([^}]+?)\s*\}\}/;
@@ -150,6 +150,8 @@ function resolvePath(data, path) {
     let value = data;
     for (const part of path.split('.')) {
         if (value === null || value === undefined) return undefined;
+        // The same keys the expression evaluator refuses; a plain path is no exemption.
+        if (BLOCKED_KEYS.has(part)) return undefined;
         value = value[part];
     }
     return value;
@@ -208,16 +210,46 @@ function rawValueOf(source, data, options) {
     return evaluateExpression(expr, data, options);
 }
 
-/** Substitute every interpolation in a chunk that contains no blocks. */
+/** Every substitution `interpolate` makes, as one alternation. */
+const TOKEN = new RegExp(
+    `${COMMENT.source}|${PARTIAL.source}|${TRIPLE.source}|${INTERP.source}`, 'g'
+);
+
+/** A partial that includes itself would otherwise recurse until the stack gives out. */
+const MAX_PARTIAL_DEPTH = 32;
+let partialDepth = 0;
+
+/**
+ * Substitute every interpolation in a chunk that contains no blocks.
+ *
+ * ONE pass, and that is the point. Four chained replaces meant each later pass
+ * scanned the OUTPUT of the earlier ones: a value holding the text `{{{bio}}}`,
+ * escaped and emitted by a partial, was then read as a triple-stache and
+ * replaced with `bio` unescaped. Data must never be read as template.
+ */
 function interpolate(template, data, options) {
-    return template
-        .replace(COMMENT, '')
-        .replace(PARTIAL, (_, name) => {
-            const partial = options.partials?.[name.trim()];
-            return partial === undefined ? '' : render(partial, data, options);
-        })
-        .replace(TRIPLE, (_, expr) => str(valueOf(expr, data, options)))
-        .replace(INTERP, (_, expr) => escapeHtml(str(valueOf(expr, data, options))));
+    return template.replace(TOKEN, (match, partial, triple, interp) => {
+        if (partial !== undefined) {
+            const source = options.partials?.[partial.trim()];
+            if (source === undefined) return '';
+            if (partialDepth >= MAX_PARTIAL_DEPTH) {
+                console.warn(
+                    `[Domma Reactive] {{> ${partial.trim()}}} nests deeper than ` +
+                    `${MAX_PARTIAL_DEPTH} partials - it probably includes itself. Left out.`
+                );
+                return '';
+            }
+            partialDepth++;
+            try {
+                return render(source, data, options);
+            } finally {
+                partialDepth--;
+            }
+        }
+        if (triple !== undefined) return str(valueOf(triple, data, options));
+        if (interp !== undefined) return escapeHtml(str(valueOf(interp, data, options)));
+        return '';   // a {{! comment }}
+    });
 }
 
 /**

@@ -52,6 +52,10 @@ const _pending = new Set();
 let _flushScheduled = false;
 let _flushing       = false;
 
+/** Consecutive flushes that each ended with more work queued. See flush(). */
+let _chain = 0;
+const MAX_CHAINED_FLUSHES = 100;
+
 // ── Instrumentation ───────────────────────────────────────────────────────────
 
 /**
@@ -90,7 +94,8 @@ export class Dep {
 
     /** Record that the currently-evaluating computation read this slot. */
     track() {
-        if (!_active || _active === this.owner) return;
+        // A computation disposed mid-run must not re-subscribe: nothing would ever unlink it.
+        if (!_active || _active === this.owner || _active.disposed) return;
         this.subs.add(_active);
         _active.deps.add(this);
     }
@@ -349,12 +354,17 @@ export class Computation {
         this.onNotify(this._value, this);
     }
 
+    /** Stop listening to every source. The next run collects them again. @private */
+    _unlink() {
+        for (const dep of this.deps) dep.subs.delete(this);
+        this.deps.clear();
+    }
+
     /** Unlink from the graph. Safe to call more than once. */
     dispose() {
         if (this.disposed) return;
 
-        for (const dep of this.deps) dep.subs.delete(this);
-        this.deps.clear();
+        this._unlink();
         this.dep.subs.clear();
         _pending.delete(this);
         this.disposed = true;
@@ -390,7 +400,22 @@ export function flush() {
         drainPending(batch);
     } finally {
         _flushing = false;
-        if (_pending.size > 0) scheduleFlush();
+        if (_pending.size === 0) {
+            _chain = 0;
+        } else if (++_chain > MAX_CHAINED_FLUSHES) {
+            // An effect that writes its own dependency re-queues itself on every
+            // flush. Each follow-up is a microtask, so without a cap the page
+            // never reaches another task: no paint, no input, a frozen tab.
+            const labels = [...new Set([..._pending].map((c) => c.label))].slice(0, 5).join(', ');
+            console.warn(
+                `[Domma Reactive] ${MAX_CHAINED_FLUSHES} flushes in a row each queued another - ` +
+                `an effect is writing to something it reads. Stopped. Still pending: ${labels}`
+            );
+            _pending.clear();
+            _chain = 0;
+        } else {
+            scheduleFlush();
+        }
     }
 }
 
@@ -449,9 +474,11 @@ export function drainPending(batch) {
     const visits  = new Map();
     const effects = new Set();
     const queue   = [...batch];
+    const notify  = new Set();
 
-    while (queue.length > 0) {
-        const comp = queue.shift();
+    // Walked by index: shift() is O(n) and made a large batch quadratic.
+    for (let at = 0; at < queue.length; at++) {
+        const comp = queue[at];
         if (comp.disposed) continue;
 
         const seen = (visits.get(comp) || 0) + 1;
@@ -473,16 +500,38 @@ export function drainPending(batch) {
         // Nothing observes this value, so leave it dirty and let the next
         // .get() pay for it. Recomputing here would break the laziness
         // guarantee for computeds that are held but not currently read.
-        if (comp.dependents().size === 0 && !comp.onNotify) continue;
+        //
+        // Its source links are dropped too. It is dirty, so the next .get()
+        // re-collects them; until then nothing holds it, and a computed that
+        // was created and forgotten can be garbage collected instead of
+        // hanging off every observable it once read.
+        if (comp.dependents().size === 0 && !comp.onNotify) {
+            comp._unlink();
+            continue;
+        }
 
-        const { changed } = comp.recompute();
+        // A dependent earlier in this walk may already have pulled it through
+        // .get(); running the body again would only repeat the work.
+        let changed;
+        if (comp.dirty) {
+            changed = comp.recompute().changed;
+        } else {
+            changed = comp._pulledChange === true;
+            comp._pulledChange = false;
+        }
         if (!changed) continue;
+
+        if (comp.onNotify) notify.add(comp);
 
         for (const dependent of comp.dependents()) {
             dependent.invalidate();
             queue.push(dependent);
         }
     }
+
+    // Once per flush and after the values have settled, so a callback never
+    // sees the intermediate state of a diamond.
+    for (const comp of notify) comp.notify();
 
     for (const eff of effects) {
         if (!eff.disposed) eff.recompute();

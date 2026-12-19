@@ -41,6 +41,7 @@ import {createComponentContext} from './context.js';
 import {createInstance} from './reconciler.js';
 import {registerBinding} from './handlers.js';
 import {registerDisposer} from './lifecycle.js';
+import {untracked} from './graph.js';
 
 const PREFIX = '[Domma Reactive]';
 
@@ -403,7 +404,9 @@ function buildViewModel(definition, params, element, binding, name) {
     if (definition.create === undefined) return params;
 
     try {
-        return definition.create(params, {element});
+        // Untracked: create() runs inside the binding's effect, and what it reads to
+        // seed itself is not what decides which component is shown.
+        return untracked(() => definition.create(params, {element}));
     } catch (err) {
         warnOnce(
             `component:create:${binding.id}:${name}`,

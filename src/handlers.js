@@ -575,6 +575,22 @@ const bindHandler = {
 };
 
 /**
+ * The class names a value asks for: a string of them, an array of any of these,
+ * or an object whose keys are the names and whose values say whether each is on.
+ *
+ * @param {*} value
+ * @returns {string[]}
+ */
+function classTokens(value) {
+    if (!value) return [];
+    if (Array.isArray(value)) return value.flatMap(classTokens);
+    if (typeof value === 'object') {
+        return Object.keys(value).filter((key) => value[key]).flatMap(classTokens);
+    }
+    return str(value).split(/\s+/).filter(Boolean);
+}
+
+/**
  * Swap the class tokens this binding owns on one element, leaving the rest.
  *
  * A FALSY value contributes no classes at all. That is not a shortcut: the
@@ -588,7 +604,7 @@ function applyClasses(binding, el, value) {
 
     for (const token of byNode.get(el) || []) el.classList.remove(token);
 
-    const tokens = value ? str(value).split(/\s+/).filter(Boolean) : [];
+    const tokens = classTokens(value);
     for (const token of tokens) el.classList.add(token);
 
     byNode.set(el, tokens);
@@ -1020,11 +1036,20 @@ function writeToControl(el, value) {
             else delete el[PENDING_VALUE];
             return;
         }
-        default: {
-            const next = str(value);
-            if (el.value !== next) el.value = next;
-        }
+        case 'number':
+            // "1.0" and 1 are the same number. Writing "1" back over what is
+            // being typed eats the ".0", and "1.05" can never be entered.
+            if (typeof value === 'number' && el.value !== '' && Number(el.value) === value) return;
+            writeText(el, value);
+            return;
+        default:
+            writeText(el, value);
     }
+}
+
+function writeText(el, value) {
+    const next = str(value);
+    if (el.value !== next) el.value = next;
 }
 
 // ── data-focus ────────────────────────────────────────────────────────────────
