@@ -48,7 +48,7 @@ const SURFACE = [
     'clearExpressionCache', 'compile', 'compileExpression', 'computed',
     'createChildContext', 'createRootContext',
     'effect', 'evaluateAst', 'evaluateExpression', 'expressionDependencies',
-    'flushSync', 'isEqual',
+    'flushSync', 'isEqual', 'isReactive',
     'observable', 'observableArray', 'parseExpression', 'registerBinding',
     'registerComponent', 'registerExtender', 'registerHelper', 'renderTemplate',
     'scanBlocks', 'trackingProxy', 'unregisterBinding', 'unregisterComponent',

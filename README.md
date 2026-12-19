@@ -1387,7 +1387,7 @@ expressionDependencies('$parent.name');       // Set {} - position, not state
 | Arrays        | `[a, b, 'c']`, and `[a, b][i]`                    |
 | Arithmetic    | `+ - * / %` (`+` also concatenates)              |
 | Comparison    | `=== !== < <= > >=`                              |
-| Logical       | `&& \|\| !` - short-circuiting                    |
+| Logical       | `&& \|\| ?? !` - short-circuiting; `a ?? b` is `b` only when `a` is null or undefined |
 | Ternary       | `a ? b : c`                                      |
 | Unary         | `- + !`                                          |
 | Calls         | `helper(arg, …)` - **built-in or registered helpers only** |
@@ -1438,7 +1438,7 @@ the built-in back.
 
 Assignment. `new`. Member calls - `user.toUpperCase()` does not work, and neither does `alert(1)`; the only callable
 things are helpers - [built-in](#built-in-helpers) or registered. (`data-on-*` is the single exception, and only because an event fires outside every
-effect - see [`data-on-<event>`](#data-on-event).) Loose equality (`==`), nullish coalescing (`??`), regular expressions,
+effect - see [`data-on-<event>`](#data-on-event).) Loose equality (`==`), regular expressions,
 template literals, comma sequences. Reads of `__proto__`, `constructor` and `prototype`, in
 any form - including `a[key]` where `key` holds `'__proto__'` at runtime.
 
@@ -1472,6 +1472,7 @@ Thirty-three names. Anything not listed here is an internal detail and may chang
 | `observable` | `(initial, {equals?}) → {value, peek(), set(v), subscribe(fn), extend(spec)}` |
 | `observableArray` | `(initial?, {equals?}) → {value, length, peek(), set(a), remove(valueOrTest), removeAll(), indexOf(v), replace(old, new), destroy(valueOrTest), destroyAll(), subscribe(fn), extend(spec), …mutators}` |
 | `isEqual` | `(a, b) → boolean` - the deep comparison the change gate uses |
+| `isReactive` | `(value) → boolean` - whether it is an observable, observable array or computed |
 
 **Graph**
 

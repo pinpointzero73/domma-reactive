@@ -244,8 +244,12 @@ export function resolveWriteTarget(ast, context) {
  */
 const textHandler = {
     tracks: true,
-    update({binding, nodes, context}) {
-        const text = str(binding.evaluate(context));
+    update({binding, nodes, context, render}) {
+        // `tmpl` is the mixed text of a text-only element ("Dear {{who}},"),
+        // rendered whole. The renderer escapes for HTML; textContent takes text.
+        const text = binding.tmpl !== undefined
+            ? decodeAttribute(render(binding.tmpl, context.$data))
+            : str(binding.evaluate(context));
         for (const el of nodes) {
             el.textContent = text;
             // A textarea's text is only its default; once typed in, value is what shows.

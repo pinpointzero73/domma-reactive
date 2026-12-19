@@ -101,13 +101,16 @@ const PARTIAL = /\{\{>\s*[^{}]+?\s*\}\}/;
  * OUTER item. Nothing was wrong enough to say anything about, which is the
  * problem. See the warning in `annotate`.
  */
-const EACH_ATTRIBUTE = /\sdata-each\s*=\s*(?:"([^"]*)"|'([^']*)')/;
+const EACH_ATTRIBUTE = /\sdata-each\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/;
 
 /** Opening HTML tag, tolerating quoted attribute values that contain > */
 const OPEN_TAG = /<([a-zA-Z][\w:-]*)((?:"[^"]*"|'[^']*'|[^>"'])*?)(\/?)>/g;
 
 /** An attribute with a quoted value */
-const ATTR = /([\w:@.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+const ATTR = /([\w:@.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+
+/** The value an ATTR match captured, whichever way it was quoted - or not. */
+const attrValue = (a) => a[2] ?? a[3] ?? a[4] ?? '';
 
 /** A path we can resolve against the data object (excludes helper expressions) */
 const SIMPLE_PATH = /^[A-Za-z_$][\w$]*(?:\.[\w$]+)*$/;
@@ -309,8 +312,8 @@ const TEXT_ONLY = ['textarea', 'option', 'title', 'script', 'style'];
 /**
  * The text-only element `index` sits in, if any.
  *
- * @returns {{name: string, tagEnd: number, whole: boolean}|null} `tagEnd` is the
- *          index of the open tag's `>`; `whole` says the interpolation of
+ * @returns {{name: string, tagEnd: number, close: number, whole: boolean}|null} `tagEnd` is the
+ *          index of the open tag's `>`, `close` of its `</`; `whole` says the interpolation of
  *          `length` characters at `index` is the element's entire content.
  */
 function textOnlyHost(source, lower, index, length) {
@@ -328,7 +331,7 @@ function textOnlyHost(source, lower, index, length) {
 
         const whole = source.slice(tagEnd + 1, index).trim() === ''
             && source.slice(index + length, close).trim() === '';
-        return {name, tagEnd, whole};
+        return {name, tagEnd, close, whole};
     }
     return null;
 }
@@ -398,7 +401,7 @@ function scanRegionElements(template) {
                 end: range[1],
                 kind: claim.kind,
                 arg: claim.arg,
-                expr: decodeAttribute(a[2] !== undefined ? a[2] : (a[3] || '')).trim()
+                expr: decodeAttribute(attrValue(a)).trim()
             });
             break;   // one region per element; a second would nest with itself
         }
@@ -795,7 +798,7 @@ export function annotate(rawTemplate, options = {}) {
     // looks close enough to working to survive review.
     const inertEach = EACH_ATTRIBUTE.exec(rawTemplate);
     if (inertEach !== null) {
-        const expr = inertEach[1] ?? inertEach[2] ?? '';
+        const expr = inertEach[1] ?? inertEach[2] ?? inertEach[3] ?? '';
         warn(
             'inert-each',
             `data-each="${expr}" does nothing here. It is an applyBindings spelling, and this ` +
@@ -1066,6 +1069,8 @@ export function annotate(rawTemplate, options = {}) {
     const textEdits = [];
     // ASCII only: toLowerCase() can change a string's length, and these are offsets.
     const lowered = annotated.replace(/[A-Z]/g, (c) => c.toLowerCase());
+    /** Text-only elements already bound as a whole template, by their tag end. */
+    const hostsDone = new Set();
 
     for (const m of [...annotated.matchAll(INTERP)]) {
         if (inRanges(m.index, shifted)) continue;
@@ -1074,25 +1079,41 @@ export function annotate(rawTemplate, options = {}) {
         if (isInsideTag(annotated, m.index)) continue;
 
         const expr = m[1].trim();
+
+        // A text-only element cannot hold the <span>: in a <textarea> it shows
+        // as markup, in an <option> the parser drops it. The element itself
+        // takes the marker instead. An interpolation that is its whole content
+        // binds as any other; mixed text ("Dear {{who}},") is re-rendered as one
+        // template, the way a placeholder in an attribute is.
+        const host = textOnlyHost(annotated, lowered, m.index, m[0].length);
+        if (host !== null && (host.name === 'script' || host.name === 'style')) {
+            warn(
+                `text-only:${host.name}:${expr}`,
+                `"{{${expr}}}" inside <${host.name}> is rendered once and not kept up to date`
+            );
+            continue;
+        }
+
+        const selfClosing = host !== null && annotated[host.tagEnd - 1] === '/';
+        const markAt = host === null ? -1 : host.tagEnd - (selfClosing ? 1 : 0);
+
+        if (host !== null && !host.whole) {
+            if (hostsDone.has(host.tagEnd)) continue;
+            hostsDone.add(host.tagEnd);
+
+            const tmpl = annotated.slice(host.tagEnd + 1, host.close);
+            const id = nextId('text');
+            textEdits.push({index: markAt, text: ` data-dm-t="${id}"`, order: OPENING});
+            bindings.push({id, kind: 'text', expr: tmpl, tmpl, deps: collectDeps(tmpl), prime: true, nodes: null});
+            continue;
+        }
+
         const binding = textBinding(expr, options, warn);
         if (binding === null) continue;
 
-        // A text-only element cannot hold the <span>: in a <textarea> it shows
-        // as markup, in an <option> the parser drops it. When the interpolation
-        // is the whole content the element itself takes the marker instead.
-        const host = textOnlyHost(annotated, lowered, m.index, m[0].length);
         if (host !== null) {
-            if (!host.whole || host.name === 'script' || host.name === 'style') {
-                warn(
-                    `text-only:${host.name}:${expr}`,
-                    `"{{${expr}}}" inside <${host.name}> is rendered once and not kept up to date - ` +
-                    `only an interpolation that is the element's whole content can be bound there`
-                );
-                continue;
-            }
             const id = nextId('text');
-            const selfClosing = annotated[host.tagEnd - 1] === '/';
-            textEdits.push({index: host.tagEnd - (selfClosing ? 1 : 0), text: ` data-dm-t="${id}"`, order: OPENING});
+            textEdits.push({index: markAt, text: ` data-dm-t="${id}"`, order: OPENING});
             bindings.push({id, ...binding, nodes: null});
             continue;
         }
@@ -1127,7 +1148,7 @@ export function annotate(rawTemplate, options = {}) {
             const name = a[1];
             if (name.startsWith('data-dm-')) continue;
 
-            const value = a[2] !== undefined ? a[2] : (a[3] || '');
+            const value = attrValue(a);
             const claim = claimAttribute(name);
 
             if (claim !== null) {

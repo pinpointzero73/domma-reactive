@@ -4,7 +4,8 @@
  */
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {
-    applyBindings, compile, computed, effect, flushSync, observable, renderTemplate
+    applyBindings, compile, computed, effect, evaluateExpression, flushSync, isReactive,
+    observable, observableArray, renderTemplate
 } from './index.js';
 
 const macrotask = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -248,12 +249,39 @@ describe('compiled text in awkward places', () => {
         expect(host.querySelector('textarea').getAttribute('placeholder')).toBe('x > y');
     });
 
-    it('warns rather than corrupting mixed text in a text-only element', () => {
+    it('keeps mixed text in a textarea or option up to date', () => {
+        const host = document.createElement('div');
+        const who = observable('Al & <Bo>');
+        compile(
+            '<textarea>Dear {{who.value}}, &amp; {{n}} more</textarea>'
+            + '<select><option value="1">{{n}} - {{who.value}}</option></select>',
+            {who, n: 2}, host, undefined, {reactive: true}
+        );
+        flushSync();
+        expect(host.querySelector('textarea').value).toBe('Dear Al & <Bo>, & 2 more');
+        expect(host.querySelector('option').textContent).toBe('2 - Al & <Bo>');
+        expect(host.querySelectorAll('[data-dm-t]').length).toBe(2);
+
+        who.value = 'Cy';
+        flushSync();
+        expect(host.querySelector('textarea').value).toBe('Dear Cy, & 2 more');
+        expect(host.querySelector('option').textContent).toBe('2 - Cy');
+    });
+
+    it('renders mixed text once without a reactive runtime, and on update', () => {
+        const host = document.createElement('div');
+        const controller = compile('<textarea>Dear {{who}},</textarea>', {who: 'Al'}, host);
+        expect(host.querySelector('textarea').value).toBe('Dear Al,');
+        controller.updateAll({who: 'Bo'});
+        expect(host.querySelector('textarea').value).toBe('Dear Bo,');
+    });
+
+    it('still leaves <style> alone, with a warning', () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
         const host = document.createElement('div');
-        compile('<textarea>Dear {{who}},</textarea>', {who: 'Al'}, host);
-        expect(host.querySelector('textarea').value).toBe('Dear Al,');
-        expect(warn.mock.calls.some(([m]) => String(m).includes('<textarea>'))).toBe(true);
+        compile('<style>p { color: {{c}} }</style>', {c: 'red'}, host);
+        expect(host.querySelector('style').textContent).toBe('p { color: red }');
+        expect(warn.mock.calls.some(([m]) => String(m).includes('<style>'))).toBe(true);
     });
 
     it('binds text that follows a bare "<"', () => {
@@ -264,5 +292,100 @@ describe('compiled text in awkward places', () => {
         n.value = 2;
         flushSync();
         expect(host.querySelector('p').textContent).toBe('a < b 2');
+    });
+});
+
+describe('additions', () => {
+    it('evaluates ?? and short-circuits it', () => {
+        const data = {a: null, zero: 0, empty: '', b: 'fallback'};
+        expect(evaluateExpression('a ?? b', data)).toBe('fallback');
+        expect(evaluateExpression('missing ?? b', data)).toBe('fallback');
+        expect(evaluateExpression('zero ?? b', data)).toBe(0);
+        expect(evaluateExpression("empty ?? 'x'", data)).toBe('');
+        expect(evaluateExpression('a ?? missing ?? 3', data)).toBe(3);
+        expect(evaluateExpression('zero ?? nope(1)', data)).toBe(0);   // would warn if evaluated
+        expect(evaluateExpression('a ?? 1 + 1', data)).toBe(2);
+    });
+
+    it('exports isReactive', () => {
+        expect(isReactive(observable(1))).toBe(true);
+        expect(isReactive(observableArray())).toBe(true);
+        expect(isReactive(computed(() => 1))).toBe(true);
+        expect(isReactive({value: 1})).toBe(false);
+        expect(isReactive(null)).toBe(false);
+    });
+
+    it('reads unquoted attribute values in a compiled template', () => {
+        const host = document.createElement('div');
+        const on = observable(true);
+        const clicked = vi.fn();
+        compile(
+            '<p id=a data-if=on.value title={{label}}>x</p><button data-on-click=go data-bind-disabled=!on.value>b</button>',
+            {on, label: 'hi', go: clicked}, host, undefined, {reactive: true}
+        );
+        flushSync();
+        expect(host.querySelector('#a').title).toBe('hi');
+        host.querySelector('button').click();
+        expect(clicked).toHaveBeenCalledTimes(1);
+
+        on.value = false;
+        flushSync();
+        expect(host.querySelector('#a')).toBe(null);
+        expect(host.querySelector('button').disabled).toBe(true);
+    });
+
+    describe('keyed list moves', () => {
+        const setup = (ids) => {
+            const host = document.createElement('div');
+            const rows = observableArray(ids.map((id) => ({id})));
+            compile('<ul>{{#each rows.value key=id}}<li>{{id}}</li>{{/each}}</ul>', {rows}, host, undefined, {reactive: true});
+            flushSync();
+            const ul = host.querySelector('ul');
+            const moved = new Set();
+            const insertBefore = ul.insertBefore.bind(ul);
+            ul.insertBefore = (node, ref) => {
+                if (node.nodeType === 1) moved.add(node.textContent);
+                return insertBefore(node, ref);
+            };
+            const order = () => [...ul.querySelectorAll('li')].map((li) => li.textContent).join('');
+            const set = (next) => {
+                moved.clear();
+                rows.value = [...next].map((id) => ({id}));
+                flushSync();
+                return [...moved].sort().join('');
+            };
+            return {order, set, ul};
+        };
+
+        it('moves one row when the first goes to the end', () => {
+            const list = setup([...'abcde']);
+            const nodes = [...list.ul.querySelectorAll('li')];
+            expect(list.set('bcdea')).toBe('a');
+            expect(list.order()).toBe('bcdea');
+            expect([...list.ul.querySelectorAll('li')]).toEqual([nodes[1], nodes[2], nodes[3], nodes[4], nodes[0]]);
+        });
+
+        it('moves one row when the last goes to the front', () => {
+            const list = setup([...'abcde']);
+            expect(list.set('eabcd')).toBe('e');
+            expect(list.order()).toBe('eabcd');
+        });
+
+        it('touches nothing when the order is unchanged, and only the new row on insert', () => {
+            const list = setup([...'abc']);
+            expect(list.set('abc')).toBe('');
+            expect(list.set('abxc')).toBe('x');
+            expect(list.order()).toBe('abxc');
+            expect(list.set('ac')).toBe('');
+            expect(list.order()).toBe('ac');
+        });
+
+        it('ends in the right order after arbitrary shuffles with adds and removes', () => {
+            const list = setup([...'abcdefgh']);
+            for (const next of ['hgfedcba', 'aXcYeZg', 'gZeYcXa', 'ZYXabc', 'cabQ', '', 'pq', 'qp']) {
+                list.set(next);
+                expect(list.order()).toBe(next);
+            }
+        });
     });
 });

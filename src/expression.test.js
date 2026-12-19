@@ -681,7 +681,6 @@ describe('expression - malformed input', () => {
         ['assignment', 'a = 1'],
         ['loose equality', 'a == b'],
         ['loose inequality', 'a != b'],
-        ['nullish coalescing', 'a ?? b'],
         ['the new operator', 'new Date()'],
         ['typeof', 'typeof a'],
         ['delete', 'delete a.b'],

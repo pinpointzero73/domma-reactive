@@ -29,6 +29,13 @@ export as namespace DommaReactive;
  */
 export function isEqual(a: unknown, b: unknown): boolean;
 
+/**
+ * Whether a value is an observable, an observable array or a computed - the
+ * things read through `.value`. Recognises one made by another copy of the
+ * library on the same page.
+ */
+export function isReactive(value: unknown): boolean;
+
 // ── The dependency graph ──────────────────────────────────────────────────────
 
 /** A single reactive slot - one data field, or the output of one computed. */

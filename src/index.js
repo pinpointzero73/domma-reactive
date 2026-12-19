@@ -125,6 +125,7 @@
  */
 
 export {isEqual} from './equal.js';
+export {isReactive} from './brand.js';
 export {observable, observableArray} from './observable.js';
 export {
     Dep,
