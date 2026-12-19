@@ -100,6 +100,30 @@ describe('graph', () => {
         expect(c.deps.size).toBe(1);
     });
 
+    it('keeps a computed live when it was read between the write and the flush', () => {
+        const s = observable(1);
+        const a = computed(() => s.value * 10);
+        a.get();
+        s.value = 2;
+        expect(a.get()).toBe(20);
+        flushSync();
+        s.value = 3;
+        flushSync();
+        expect(a.get()).toBe(30);
+    });
+
+    it('still runs the effects when an onNotify throws', () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const s = observable(1);
+        const a = computed(() => s.value, {onNotify: () => { throw new Error('boom'); }});
+        a.get();
+        const seen = [];
+        effect(() => seen.push(s.value));
+        s.value = 2;
+        flushSync();
+        expect(seen).toEqual([1, 2]);
+    });
+
     it('runs a computed once per flush even when a dependent pulls it first', () => {
         const a = observable(1);
         let runs = 0;
@@ -174,9 +198,11 @@ describe('bindings', () => {
     it('decodes an author\'s own entities in a bound attribute', () => {
         const host = document.createElement('div');
         const name = observable('Bob & <Al>');
-        compile('<p title="Caf&eacute; &copy; &#233; {{name.value}}">x</p>', {name}, host, undefined, {reactive: true});
+        compile('<p title="Caf&eacute; &copy; &#233; {{name.value}}" lang="&notit;">x</p>', {name}, host, undefined, {reactive: true});
         flushSync();
         expect(host.querySelector('p').getAttribute('title')).toBe('Café © é Bob & <Al>');
+
+        expect(host.querySelector('p').getAttribute('lang')).toBe('&notit;');
 
         name.value = '&eacute;';
         flushSync();
@@ -201,6 +227,25 @@ describe('compiled text in awkward places', () => {
         flushSync();
         expect(host.querySelector('textarea').textContent).toBe('changed');
         expect(host.querySelector('option').textContent).toBe('changed');
+
+        host.querySelector('textarea').value = 'typed';
+        note.value = 'again';
+        flushSync();
+        expect(host.querySelector('textarea').value).toBe('again');
+    });
+
+    it('finds the host element past non-ASCII text and a ">" in an attribute', () => {
+        const host = document.createElement('div');
+        const note = observable('a');
+        compile(
+            '<p>\u0130\u0130\u0130</p><textarea placeholder="x > y">{{note.value}}</textarea>',
+            {note}, host, undefined, {reactive: true}
+        );
+        flushSync();
+        note.value = 'b';
+        flushSync();
+        expect(host.querySelector('textarea').value).toBe('b');
+        expect(host.querySelector('textarea').getAttribute('placeholder')).toBe('x > y');
     });
 
     it('warns rather than corrupting mixed text in a text-only element', () => {

@@ -505,8 +505,12 @@ export function drainPending(batch) {
         // re-collects them; until then nothing holds it, and a computed that
         // was created and forgotten can be garbage collected instead of
         // hanging off every observable it once read.
+        //
+        // Only while dirty. One that was pulled since the write is clean, and
+        // unlinking a clean computed would leave it nothing to be woken by.
         if (comp.dependents().size === 0 && !comp.onNotify) {
-            comp._unlink();
+            if (comp.dirty) comp._unlink();
+            comp._pulledChange = false;
             continue;
         }
 
@@ -531,7 +535,14 @@ export function drainPending(batch) {
 
     // Once per flush and after the values have settled, so a callback never
     // sees the intermediate state of a diamond.
-    for (const comp of notify) comp.notify();
+    for (const comp of notify) {
+        try {
+            comp.notify();
+        } catch (err) {
+            // The effects below are already off the queue; a throw here would lose them.
+            console.warn(`[Domma Reactive] onNotify for "${comp.label}" threw:`, err);
+        }
+    }
 
     for (const eff of effects) {
         if (!eff.disposed) eff.recompute();

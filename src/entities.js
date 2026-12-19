@@ -27,22 +27,24 @@ const ENTITY_TEXT = new Map(Object.entries({
  * writes; anything else (`&eacute;`, `&copy;`, `&#233;`) is an author's own, and
  * left undecoded it reached setAttribute as the literal text "&eacute;".
  *
- * A named entity is resolved by the document's own parser, one entity at a
- * time, and remembered. With no document (a string render under Node) it is
- * left exactly as written.
+ * It is resolved by the document's own parser, one entity at a time, and
+ * remembered. With no document (a string render under Node) a numeric entity
+ * is still decoded and a named one is left exactly as written.
  */
 function decodeEntity(match, decimal, hex) {
     const known = ENTITY_TEXT.get(match);
     if (known !== undefined) return known;
 
     let text = match;
-    if (decimal !== undefined || hex !== undefined) {
-        const code = decimal !== undefined ? Number(decimal) : parseInt(hex, 16);
-        if (code > 0 && code <= 0x10FFFF && (code < 0xD800 || code > 0xDFFF)) text = String.fromCodePoint(code);
-    } else if (typeof document !== 'undefined') {
+    if (typeof document !== 'undefined') {
         const scratch = document.createElement('textarea');
         scratch.innerHTML = match;
-        text = scratch.value;
+        // One entity is one or two characters. Longer means the parser took a
+        // legacy prefix (`&notit;` as `¬` + "it;"), which an attribute does not.
+        if (scratch.value.length <= 2) text = scratch.value;
+    } else if (decimal !== undefined || hex !== undefined) {
+        const code = decimal !== undefined ? Number(decimal) : parseInt(hex, 16);
+        if (code > 0 && code <= 0x10FFFF && (code < 0xD800 || code > 0xDFFF)) text = String.fromCodePoint(code);
     }
 
     ENTITY_TEXT.set(match, text);

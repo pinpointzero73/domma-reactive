@@ -301,6 +301,8 @@ function isInsideTag(source, index) {
     return lastOpen > source.lastIndexOf('>', index);
 }
 
+const OPEN_TAG_AT = new RegExp(OPEN_TAG.source, 'y');
+
 /** Elements whose content is text only: a <span> written inside one is not an element. */
 const TEXT_ONLY = ['textarea', 'option', 'title', 'script', 'style'];
 
@@ -317,7 +319,10 @@ function textOnlyHost(source, lower, index, length) {
         if (open === -1 || !/[\s>]/.test(lower[open + name.length + 1] ?? '')) continue;
         if (lower.lastIndexOf(`</${name}`, index) > open) continue;
 
-        const tagEnd = source.indexOf('>', open);
+        // The tag's own end, not the first `>`: an attribute value may hold one.
+        OPEN_TAG_AT.lastIndex = open;
+        const tag = OPEN_TAG_AT.exec(source);
+        const tagEnd = tag === null ? -1 : open + tag[0].length - 1;
         const close = lower.indexOf(`</${name}`, index);
         if (tagEnd === -1 || tagEnd > index || close === -1) continue;
 
@@ -1059,7 +1064,8 @@ export function annotate(rawTemplate, options = {}) {
 
     const shifted = shiftingRanges(annotated, regions);
     const textEdits = [];
-    const lowered = annotated.toLowerCase();
+    // ASCII only: toLowerCase() can change a string's length, and these are offsets.
+    const lowered = annotated.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
     for (const m of [...annotated.matchAll(INTERP)]) {
         if (inRanges(m.index, shifted)) continue;

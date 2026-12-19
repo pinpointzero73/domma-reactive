@@ -246,7 +246,11 @@ const textHandler = {
     tracks: true,
     update({binding, nodes, context}) {
         const text = str(binding.evaluate(context));
-        for (const el of nodes) el.textContent = text;
+        for (const el of nodes) {
+            el.textContent = text;
+            // A textarea's text is only its default; once typed in, value is what shows.
+            if (el.tagName === 'TEXTAREA' && el.value !== text) el.value = text;
+        }
         return true;
     }
 };
