@@ -46,6 +46,7 @@ const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 /** The public surface, per src/index.js. */
 const EXPECTED = [
     'isEqual',
+    'isReactive',
     'observable',
     'observableArray',
     'Dep',

@@ -250,3 +250,8 @@ registerComponent('ticker', {
 // @ts-expect-error - a template is required
 registerComponent('no-template', {create: () => ({})});
 expectType<boolean>(unregisterComponent('badge'));
+
+// isReactive is part of the surface.
+import {isReactive as _isReactive} from 'domma-reactive';
+const _reactiveCheck: boolean = _isReactive(1);
+void _reactiveCheck;

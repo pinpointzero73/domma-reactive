@@ -30,18 +30,11 @@
  * item. Lookup is by key rather than by scanning the DOM, so an item that has
  * not moved costs a comparison and nothing else.
  *
- * ── Moves are in order, not minimal ──────────────────────────────────────────
+ * ── Moves are minimal ────────────────────────────────────────────────────────
  *
- * DEFERRED, and logged here rather than quietly omitted, per design spec §2:
- * step 3 places nodes in order, which is correct for append, prepend, insert,
- * remove and reorder, but performs more DOM moves than strictly necessary. The
- * known refinement is to compute the longest increasing subsequence of the
- * previous positions and move only the items outside it; reversing a list of n
- * items then costs n-1 moves instead of n, and a single item dragged from the
- * end to the front costs 1 instead of n. Neither the correctness of the result
- * nor node identity depends on it - an instance that is moved is the same
- * instance, with the same nodes and the same effects - so it is a performance
- * refinement and nothing more.
+ * Step 3 keeps the longest run of instances whose previous positions are
+ * already in order and moves only the rest (see `place`), so one item dragged
+ * from the end to the front is one move.
  *
  * ── Disposal is the dangerous part ───────────────────────────────────────────
  *
@@ -246,31 +239,62 @@ export function createInstance(factory, parentContext, item, index, length, opti
 // ── Placement ─────────────────────────────────────────────────────────────────
 
 /**
- * Put the instances in order after the region's opening anchor.
+ * Positions in `was` that may stay where they are: a longest run of old
+ * positions that is already in ascending order. Everything else moves round it.
  *
- * An instance already sitting where it belongs is not touched - which is what
- * makes an append cost one insertion rather than n moves - and one that is not
- * is moved whole, anchors included, so its extent survives the move intact.
- *
- * @param {Comment} open
- * @param {Array<Object>} instances
+ * @param {number[]} was  each instance's old position, or -1 if it is new
+ * @returns {Set<number>} indexes into `was`
  */
-function place(open, instances) {
-    const parent = open.parentNode;
+function settled(was) {
+    const tails = [];                       // tails[k]: index ending the best run of length k + 1
+    const before = new Array(was.length);
+
+    for (let i = 0; i < was.length; i++) {
+        if (was[i] < 0) continue;
+        let lo = 0;
+        let hi = tails.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (was[tails[mid]] < was[i]) lo = mid + 1;
+            else hi = mid;
+        }
+        before[i] = lo > 0 ? tails[lo - 1] : -1;
+        tails[lo] = i;
+    }
+
+    const keep = new Set();
+    for (let i = tails.length > 0 ? tails[tails.length - 1] : -1; i >= 0; i = before[i]) keep.add(i);
+    return keep;
+}
+
+/**
+ * Put the instances in order between the region's anchors.
+ *
+ * Only what has to move is moved. The instances whose old order already agrees
+ * with the new one stay put - the longest such run - and the rest are inserted
+ * round them, so sending the first row to the end is one move rather than n - 1.
+ * A moved node loses focus, scroll position and any running transition, which
+ * is why the count matters and not only the cost.
+ *
+ * An instance is moved whole, anchors included, so its extent survives intact.
+ *
+ * @param {Comment} close           the region's closing anchor
+ * @param {Array<Object>} instances in their new order
+ * @param {number[]} was            each one's old position, or -1 if it is new
+ */
+function place(close, instances, was) {
+    const parent = close.parentNode;
     if (!parent) return;
 
-    let cursor = open;
+    const keep = settled(was);
+    let anchor = close;
 
-    for (const instance of instances) {
-        if (cursor.nextSibling === instance.open) {
-            cursor = instance.close;
-            continue;
+    for (let i = instances.length - 1; i >= 0; i--) {
+        const instance = instances[i];
+        if (!keep.has(i)) {
+            for (const node of instance.allNodes()) parent.insertBefore(node, anchor);
         }
-
-        for (const node of instance.allNodes()) {
-            parent.insertBefore(node, cursor.nextSibling);
-            cursor = node;
-        }
+        anchor = instance.open;
     }
 }
 
@@ -327,6 +351,8 @@ export function reconcile(region, items, factory, keyPath, parentContext, label)
     const previous = state.byKey;
     const next = new Map();
     const ordered = [];
+    /** Where each surviving instance sat before this pass; -1 for a new one. */
+    const was = new Array(liveItems(items).length).fill(-1);
 
     // Applied here rather than in the handler so that every route into a keyed
     // list agrees - apply-bindings reconciles through this function too, and a
@@ -363,6 +389,7 @@ export function reconcile(region, items, factory, keyPath, parentContext, label)
         } else {
             // Claimed. What is left in `previous` afterwards is what has gone.
             previous.delete(key);
+            was[index] = instance.index;
             instance.refresh(parentContext, item, index, live.length);
         }
 
@@ -372,7 +399,7 @@ export function reconcile(region, items, factory, keyPath, parentContext, label)
 
     for (const instance of previous.values()) instance.dispose();
 
-    place(region.open, ordered);
+    place(region.close, ordered, was);
 
     state.byKey = next;
 }

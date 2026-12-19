@@ -8,6 +8,19 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Entries before 0.4.2 were reconstructed from the tag history and are summaries rather than
 contemporaneous notes.
 
+## [Unreleased]
+
+### Added
+
+- `??` in expressions: `{{nickname ?? name}}` falls back only when the left side is null or undefined, so `0` and `''` are kept.
+- `isReactive(value)` is exported: true for an observable, observable array or computed.
+- Compiled templates read unquoted attribute values (`data-if=open`, `title={{label}}`), which were silently ignored. An unquoted placeholder is quoted in the markup that is painted, so a value with a space in it can no longer become a second attribute.
+- Mixed text in a `<textarea>` or `<option>` (`Dear {{who}},`) is kept up to date instead of rendering once with a warning.
+
+### Changed
+
+- A keyed list moves only the rows that have to move. Sending the first row to the end was n - 1 moves and is now one, so the rows that stay keep focus, scroll position and running transitions.
+
 ## [1.3.4] - 2026-12-19
 
 ### Security

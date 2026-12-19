@@ -107,7 +107,22 @@ const EACH_ATTRIBUTE = /\sdata-each\s*=\s*(?:"([^"]*)"|'([^']*)')/;
 const OPEN_TAG = /<([a-zA-Z][\w:-]*)((?:"[^"]*"|'[^']*'|[^>"'])*?)(\/?)>/g;
 
 /** An attribute with a quoted value */
-const ATTR = /([\w:@.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+// An unquoted value runs to the next whitespace, as HTML reads it - `=` and
+// quotes inside it included (`data-if=a===b`). OPEN_TAG has already ended the
+// tag at its `>`.
+const ATTR = /([\w:@.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`][^\s>]*))/g;
+
+/** The value an ATTR match captured, whichever way it was quoted - or not. */
+const attrValue = (a) => a[2] ?? a[3] ?? a[4] ?? '';
+
+/**
+ * Whether the `/` OPEN_TAG read as self-closing is really the end of an
+ * unquoted value: in `<a href=/x/>` HTML gives href "/x/" and an open element.
+ */
+const slashInValue = (tag) => tag[3] === '/' && /=[^\s"']\S*$/.test(tag[2] || '');
+
+/** A tag's attribute text, with a value's trailing `/` put back. */
+const attrBlobOf = (tag) => (tag[2] || '') + (slashInValue(tag) ? '/' : '');
 
 /** A path we can resolve against the data object (excludes helper expressions) */
 const SIMPLE_PATH = /^[A-Za-z_$][\w$]*(?:\.[\w$]+)*$/;
@@ -309,8 +324,8 @@ const TEXT_ONLY = ['textarea', 'option', 'title', 'script', 'style'];
 /**
  * The text-only element `index` sits in, if any.
  *
- * @returns {{name: string, tagEnd: number, whole: boolean}|null} `tagEnd` is the
- *          index of the open tag's `>`; `whole` says the interpolation of
+ * @returns {{name: string, tagEnd: number, close: number, whole: boolean}|null} `tagEnd` is the
+ *          index of the open tag's `>`, `close` of its `</`; `whole` says the interpolation of
  *          `length` characters at `index` is the element's entire content.
  */
 function textOnlyHost(source, lower, index, length) {
@@ -328,7 +343,7 @@ function textOnlyHost(source, lower, index, length) {
 
         const whole = source.slice(tagEnd + 1, index).trim() === ''
             && source.slice(index + length, close).trim() === '';
-        return {name, tagEnd, whole};
+        return {name, tagEnd, close, whole};
     }
     return null;
 }
@@ -347,7 +362,7 @@ function elementRange(source, tag) {
     const start = tag.index;
     const afterOpen = start + tag[0].length;
 
-    if (tag[3] === '/' || VOID_ELEMENTS.has(name.toLowerCase())) return [start, afterOpen];
+    if ((tag[3] === '/' && !slashInValue(tag)) || VOID_ELEMENTS.has(name.toLowerCase())) return [start, afterOpen];
 
     const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const pattern = new RegExp(`<(/?)${escaped}(?=[\\s/>])`, 'gi');
@@ -383,7 +398,7 @@ function scanRegionElements(template) {
     const found = [];
 
     for (const tag of template.matchAll(OPEN_TAG)) {
-        const attrBlob = tag[2] || '';
+        const attrBlob = attrBlobOf(tag);
         if (!attrBlob.includes('data-')) continue;
 
         for (const a of attrBlob.matchAll(ATTR)) {
@@ -398,7 +413,7 @@ function scanRegionElements(template) {
                 end: range[1],
                 kind: claim.kind,
                 arg: claim.arg,
-                expr: decodeAttribute(a[2] !== undefined ? a[2] : (a[3] || '')).trim()
+                expr: decodeAttribute(attrValue(a)).trim()
             });
             break;   // one region per element; a second would nest with itself
         }
@@ -1066,6 +1081,8 @@ export function annotate(rawTemplate, options = {}) {
     const textEdits = [];
     // ASCII only: toLowerCase() can change a string's length, and these are offsets.
     const lowered = annotated.replace(/[A-Z]/g, (c) => c.toLowerCase());
+    /** Text-only elements already bound as a whole template, by their tag end. */
+    const hostsDone = new Set();
 
     for (const m of [...annotated.matchAll(INTERP)]) {
         if (inRanges(m.index, shifted)) continue;
@@ -1074,25 +1091,43 @@ export function annotate(rawTemplate, options = {}) {
         if (isInsideTag(annotated, m.index)) continue;
 
         const expr = m[1].trim();
+
+        // A text-only element cannot hold the <span>: in a <textarea> it shows
+        // as markup, in an <option> the parser drops it. The element itself
+        // takes the marker instead. An interpolation that is its whole content
+        // binds as any other; mixed text ("Dear {{who}},") is re-rendered as one
+        // template, the way a placeholder in an attribute is.
+        const host = textOnlyHost(annotated, lowered, m.index, m[0].length);
+        if (host !== null && (host.name === 'script' || host.name === 'style')) {
+            warn(
+                `text-only:${host.name}:${expr}`,
+                `"{{${expr}}}" inside <${host.name}> is rendered once and not kept up to date`
+            );
+            continue;
+        }
+
+        const selfClosing = host !== null && annotated[host.tagEnd - 1] === '/';
+        const markAt = host === null ? -1 : host.tagEnd - (selfClosing ? 1 : 0);
+
+        if (host !== null && !host.whole) {
+            if (hostsDone.has(host.tagEnd)) continue;
+            hostsDone.add(host.tagEnd);
+
+            // The parser drops a newline straight after <textarea>; so must this.
+            const tmpl = annotated.slice(host.tagEnd + 1, host.close)
+                .replace(host.name === 'textarea' ? /^\r?\n/ : /^(?!)/, '');
+            const id = nextId('text');
+            textEdits.push({index: markAt, text: ` data-dm-t="${id}"`, order: OPENING});
+            bindings.push({id, kind: 'text', expr: tmpl, ...mixedText(tmpl, options, warn), prime: true, nodes: null});
+            continue;
+        }
+
         const binding = textBinding(expr, options, warn);
         if (binding === null) continue;
 
-        // A text-only element cannot hold the <span>: in a <textarea> it shows
-        // as markup, in an <option> the parser drops it. When the interpolation
-        // is the whole content the element itself takes the marker instead.
-        const host = textOnlyHost(annotated, lowered, m.index, m[0].length);
         if (host !== null) {
-            if (!host.whole || host.name === 'script' || host.name === 'style') {
-                warn(
-                    `text-only:${host.name}:${expr}`,
-                    `"{{${expr}}}" inside <${host.name}> is rendered once and not kept up to date - ` +
-                    `only an interpolation that is the element's whole content can be bound there`
-                );
-                continue;
-            }
             const id = nextId('text');
-            const selfClosing = annotated[host.tagEnd - 1] === '/';
-            textEdits.push({index: host.tagEnd - (selfClosing ? 1 : 0), text: ` data-dm-t="${id}"`, order: OPENING});
+            textEdits.push({index: markAt, text: ` data-dm-t="${id}"`, order: OPENING});
             bindings.push({id, ...binding, nodes: null});
             continue;
         }
@@ -1117,7 +1152,8 @@ export function annotate(rawTemplate, options = {}) {
     const droppedByRegion = new Map();
 
     for (const tag of [...annotated.matchAll(OPEN_TAG)]) {
-        const attrBlob = tag[2] || '';
+        const attrBlob = attrBlobOf(tag);
+        const blobStart = tag.index + 1 + tag[1].length;
         const shiftedTag = inRanges(tag.index, shifted2);
 
         const parts = [];
@@ -1127,7 +1163,7 @@ export function annotate(rawTemplate, options = {}) {
             const name = a[1];
             if (name.startsWith('data-dm-')) continue;
 
-            const value = a[2] !== undefined ? a[2] : (a[3] || '');
+            const value = attrValue(a);
             const claim = claimAttribute(name);
 
             if (claim !== null) {
@@ -1181,8 +1217,18 @@ export function annotate(rawTemplate, options = {}) {
                 continue;
             }
 
-            if (shiftedTag) continue;
             if (!value.includes('{{')) continue;
+
+            // An unquoted placeholder is quoted in the markup that gets painted.
+            // Left bare, `title={{t}}` rendered a value with a space in it as a
+            // second attribute - one the data got to name.
+            if (a[4] !== undefined) {
+                const at = blobStart + a.index + a[0].length - a[4].length;
+                attrEdits.push({index: at, text: '"', order: OPENING});
+                attrEdits.push({index: at + a[4].length, text: '"', order: CLOSING});
+            }
+
+            if (shiftedTag) continue;
 
             const deps = collectDeps(value);
             if (deps.size === 0) continue;
@@ -1191,7 +1237,7 @@ export function annotate(rawTemplate, options = {}) {
         }
 
         // Marker goes just before the tag's closing ">" (or "/>")
-        const insertAt = tag.index + tag[0].length - (tag[3] ? 2 : 1);
+        const insertAt = tag.index + tag[0].length - (tag[3] && !slashInValue(tag) ? 2 : 1);
 
         if (parts.length > 0) {
             const id = nextId('attr');
@@ -1228,6 +1274,33 @@ export function annotate(rawTemplate, options = {}) {
     }
 
     return {annotated, bindings, slots};
+}
+
+/**
+ * Mixed text of a text-only element ("Dear {{who}},") as literal pieces and
+ * evaluators, in order. Each interpolation is prepared exactly as one in
+ * ordinary text is, so `$index`, `@index` and expressions mean what they mean
+ * anywhere else in the row.
+ *
+ * @returns {{pieces: Array<string|Function>, deps: Set<string>}}
+ */
+function mixedText(tmpl, options, warn) {
+    const pieces = [];
+    const deps = new Set();
+    let last = 0;
+
+    for (const m of tmpl.matchAll(INTERP)) {
+        pieces.push(decodeAttribute(tmpl.slice(last, m.index)));
+        const binding = textBinding(m[1].trim(), options, warn);
+        if (binding !== null) {
+            pieces.push(binding.evaluate);
+            for (const dep of binding.deps) deps.add(dep);
+        }
+        last = m.index + m[0].length;
+    }
+    pieces.push(decodeAttribute(tmpl.slice(last)));
+
+    return {pieces, deps};
 }
 
 /**

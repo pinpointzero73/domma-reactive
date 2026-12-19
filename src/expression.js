@@ -23,14 +23,14 @@
  *   literals        'str', "str", 1, 1.5, 1e3, true, false, null
  *   arithmetic      + - * / %          (+ is also string concatenation)
  *   comparison      === !== < <= > >=
- *   logical         && || !            (short-circuiting)
+ *   logical         && || ?? !         (short-circuiting)
  *   ternary         a ? b : c
  *   unary           - + !
  *   calls           helper(arg, ...)   registered and built-in helpers ONLY
  *   context         $data $root $parent $index
  *
  * Absent by design: assignment, `new`, member calls (`x.foo()`), arbitrary
- * function calls, loose equality (`==`), nullish coalescing (`??`), regular
+ * function calls, loose equality (`==`), regular
  * expressions, object and array literals, template literals, comma sequences.
  * Each of those is recognised by the tokeniser or parser purely so it can be
  * rejected with a message that says what to do instead.
@@ -199,8 +199,7 @@ const PUNCTUATORS = [
 const REJECTED_PUNCTUATORS = new Map([
     ['==', 'loose equality is not supported - use ==='],
     ['!=', 'loose inequality is not supported - use !=='],
-    ['=', 'assignment is not supported'],
-    ['??', 'the ?? operator is not supported']
+    ['=', 'assignment is not supported']
 ]);
 
 /** Single-character string escapes. \uXXXX is handled separately. */
@@ -351,6 +350,7 @@ function readString(source, start) {
  */
 const INFIX = {
     '||': {bp: 3, logical: true},
+    '??': {bp: 3, logical: true},
     '&&': {bp: 4, logical: true},
     '===': {bp: 5},
     '!==': {bp: 5},
@@ -835,6 +835,9 @@ function evaluateNode(current, context, depth) {
             const left = operand(evaluateNode(current.left, context, depth + 1), current.left);
             if (current.operator === '&&') {
                 return left ? evaluateNode(current.right, context, depth + 1) : left;
+            }
+            if (current.operator === '??') {
+                return left ?? evaluateNode(current.right, context, depth + 1);
             }
             return left ? left : evaluateNode(current.right, context, depth + 1);
         }
